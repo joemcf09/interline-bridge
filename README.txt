@@ -1,0 +1,61 @@
+INTERLINE BRIDGE (CLOUDFLARE)
+=============================
+
+The Bridge lets member VAs pass freight to each other at gateway airports.
+PAC lands at Anchorage with village freight and hands it to the Bridge; PRA
+sees it waiting, flies it to the village with its own pilots and ACARS, and
+marks it delivered; PAC sees it delivered. Interline is only a bridge: no
+shared pilots, database or ACARS. Each member just has a key.
+
+It runs at https://bridge.pac-va.com on the same Cloudflare account as PRA,
+and fits Cloudflare's free plan. The public page shows recent handovers
+(no pilot names).
+
+WHAT YOU NEED
+- Node.js (you already have it if you deploy PRA with Wrangler)
+- About 10 minutes
+
+ONE-TIME SETUP
+Open PowerShell in this folder, then run each line:
+
+1. Log in to Cloudflare (skip if you're already logged in for PRA):
+     npx wrangler login
+
+2. Create the database:
+     npx wrangler d1 create interline-bridge-db
+   It prints a database_id. Open wrangler.toml in Notepad and paste it over
+   PASTE-DATABASE-ID-HERE. Save.
+
+3. Create the tables:
+     npx wrangler d1 execute interline-bridge-db --remote --file=schema.sql
+
+4. Put it online:
+     npx wrangler deploy
+
+5. Set the staff key (it asks you to type it; make up a long one, keep it private):
+     npx wrangler secret put ADMIN_KEY
+
+6. Add PAC and PRA as members. Each command prints a key ONCE; copy it.
+   (Replace YOUR-ADMIN-KEY with the key from step 5.)
+     curl.exe -X POST https://bridge.pac-va.com/api/admin/members -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"PAC\",\"name\":\"Pagani Air Cargo\",\"site\":\"https://pac-va.com\"}"
+     curl.exe -X POST https://bridge.pac-va.com/api/admin/members -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"PRA\",\"name\":\"Pagani Remote Aviation\",\"site\":\"https://pra.pac-va.com\"}"
+
+7. Paste PAC's key into the PAC site: Staff > Site and rules > Interline Bridge,
+   with the address https://bridge.pac-va.com, and switch it on.
+   PRA's key goes into PRA when PRA's side is built (handoff steps 2 and 3).
+
+LOST OR LEAKED KEY
+     curl.exe -X POST https://bridge.pac-va.com/api/admin/members/rotate -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"PAC\"}"
+   prints a new key; the old one stops working at once.
+
+ADDING ANOTHER VA LATER (Heritage, Air Malpi...)
+   Same as step 6 with their code and name. Give them the key and the API
+   list at the top of src/worker.js. A manual page for VAs without their own
+   site code comes later.
+
+TESTS
+     node tests/bridge.mjs
+   Runs the real Worker against a throwaway database (needs Node 22 or newer).
+
+UPDATING LATER
+   Change files, then: npx wrangler deploy

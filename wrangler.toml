@@ -1,0 +1,20 @@
+# Interline Bridge - Cloudflare Worker config
+# The Bridge passes freight between member VAs at gateway airports. It is only a bridge: each VA keeps its own
+# site, pilots and ACARS; the Bridge just records what is waiting, who picked it up, and when it was delivered.
+name = "interline-bridge"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+
+# Serves the Bridge at bridge.pac-va.com (Cloudflare creates the DNS record for you). Change it if Interline gets
+# its own domain; members only need the new address in their settings.
+routes = [ { pattern = "bridge.pac-va.com", custom_domain = true } ]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Database. Run `npx wrangler d1 create interline-bridge-db` and paste the id it prints here.
+[[d1_databases]]
+binding = "DB"
+database_name = "interline-bridge-db"
+database_id = "PASTE-DATABASE-ID-HERE"

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interline Bridge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--ink:#16222E;--navy:#0E2A47;--navy-900:#091D33;--gold:#B5873A;--gold-bright:#D8AD53;--paper:#fff;--mist:#F5F6F8;--line:#E4E7EC;--muted:#5B6673;
+--ok:#1F7A4D;--ok-wash:#E5F4EC;--wait:#8A5A00;--wait-wash:#FBF1DC;--held:#1D4E89;--held-wash:#E7F0FB;
+--serif:"Spectral",Georgia,"Times New Roman",serif;--sans:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--mist);color:var(--ink);font:15px/1.5 var(--sans)}
+header{background:var(--navy-900);color:#fff;padding:28px max(16px,env(safe-area-inset-left)) 24px}
+.wrap{max-width:1040px;margin:0 auto}
+header .eyebrow{font:600 12px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--gold-bright)}
+header h1{font:700 40px/1.1 var(--serif);margin:4px 0 6px}
+header p{margin:0;color:#C9D3DE;max-width:62ch}
+main{padding:20px max(16px,env(safe-area-inset-left)) 40px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 18px}
+.stat{background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--gold);padding:12px 14px}
+.stat b{display:block;font:700 30px/1 var(--serif)}
+.stat span{color:var(--muted);font-size:13px}
+.members{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.members a,.members span{background:var(--paper);border:1px solid var(--line);padding:5px 10px;font-weight:600;font-size:13px;color:var(--navy);text-decoration:none}
+h2{font:600 22px var(--serif);margin:0 0 8px}
+.tablebox{overflow-x:auto;background:var(--paper);border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:640px}
+th{text-align:left;font:600 11.5px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:9px 12px;border-bottom:1px solid var(--line)}
+td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.route{font:600 13px var(--mono);white-space:nowrap}
+.muted{color:var(--muted);font-size:12.5px}
+.st{font:600 11px var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;white-space:nowrap}
+.st.waiting{background:var(--wait-wash);color:var(--wait)}.st.claimed{background:var(--held-wash);color:var(--held)}.st.delivered{background:var(--ok-wash);color:var(--ok)}
+.empty{padding:24px;text-align:center;color:var(--muted)}
+footer{color:var(--muted);font-size:12.5px;margin-top:14px}
+@media(max-width:560px){header h1{font-size:32px}.stat b{font-size:24px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="eyebrow">Interline Freight Partners</div>
+  <h1>Interline Bridge</h1>
+  <p>Freight changes hands here. One airline delivers a piece to a gateway; another picks it up and flies it the rest of the way with its own crews and ACARS.</p>
+</div></header>
+<main><div class="wrap">
+  <div class="stats">
+    <div class="stat"><b id="n-waiting">–</b><span>waiting at a gateway</span></div>
+    <div class="stat"><b id="n-claimed">–</b><span>on their way</span></div>
+    <div class="stat"><b id="n-delivered">–</b><span>delivered</span></div>
+  </div>
+  <div class="members" id="members"></div>
+  <h2>Recent handovers</h2>
+  <div class="tablebox"><table>
+    <thead><tr><th>Piece</th><th>Route</th><th>From</th><th>Onward by</th><th>Status</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+  </table></div>
+  <footer id="foot"></footer>
+</div></main>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+const LABEL = { waiting: "Waiting", claimed: "On its way", delivered: "Delivered" };
+fetch("/api/public/board").then((r) => r.json()).then((d) => {
+  for (const k of ["waiting", "claimed", "delivered"]) document.getElementById("n-" + k).textContent = d.counts[k] || 0;
+  document.getElementById("members").innerHTML = d.members.map((m) =>
+    m.site ? `<a href="${esc(m.site)}" rel="noopener">${esc(m.name)}</a>` : `<span>${esc(m.name)}</span>`).join("");
+  const rows = d.shipments.map((s) => `<tr>
+      <td><b>${esc(s.description)}</b><div class="muted">${s.pcs} pc · ${s.lb} lb${s.shc.length ? " · " + esc(s.shc.join(" ")) : ""}</div></td>
+      <td><span class="route">${esc(s.gateway)} → ${esc(s.dest)}</span><div class="muted">${esc(s.dest_name)}</div></td>
+      <td>${esc(s.from_va)}<div class="muted">${day(s.handed_at)}</div></td>
+      <td>${esc(s.carrier_va) || "–"}<div class="muted">${day(s.delivered_at)}</div></td>
+      <td><span class="st ${esc(s.status)}">${LABEL[s.status] || esc(s.status)}</span></td></tr>`).join("");
+  document.getElementById("rows").innerHTML = rows || `<tr><td colspan="5" class="empty">Nothing handed over in the last ${d.days} days yet.</td></tr>`;
+  document.getElementById("foot").textContent = `Last ${d.days} days · updated ${new Date(d.generated).toLocaleString()}`;
+}).catch(() => { document.getElementById("rows").innerHTML = `<tr><td colspan="5" class="empty">The board couldn't load. Try again in a minute.</td></tr>`; });
+</script>
+</body>
+</html>

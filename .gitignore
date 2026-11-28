@@ -1,0 +1,9 @@
+# Interline Bridge: the ADMIN_KEY lives in Cloudflare (wrangler secret put), never in files.
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+node_modules/
+*.log
+.DS_Store
+Thumbs.db

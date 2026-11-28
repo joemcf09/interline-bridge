@@ -1,0 +1,52 @@
+-- Interline Bridge database (Cloudflare D1)
+-- npx wrangler d1 execute interline-bridge-db --remote --file=schema.sql
+
+-- A member VA. Its key is shown once when staff create it; only a hash is kept.
+CREATE TABLE IF NOT EXISTS members (
+  code TEXT PRIMARY KEY,            -- PAC, PRA, ...
+  name TEXT NOT NULL,
+  site TEXT DEFAULT '',
+  key_hash TEXT NOT NULL,
+  active INTEGER DEFAULT 1,
+  created TEXT NOT NULL
+);
+
+-- A piece of freight one VA delivered to a gateway, waiting for another VA to fly it onward.
+CREATE TABLE IF NOT EXISTS shipments (
+  id TEXT PRIMARY KEY,              -- "<from_va>-<ref>", e.g. PAC-PRA-48213-1
+  from_va TEXT NOT NULL,
+  ref TEXT NOT NULL,                -- the sending VA's own reference
+  gateway TEXT NOT NULL,            -- where it is waiting, e.g. PANC
+  dest TEXT NOT NULL,               -- final airport, e.g. PAMC
+  dest_name TEXT DEFAULT '',
+  description TEXT NOT NULL,
+  lb INTEGER DEFAULT 0,
+  pcs INTEGER DEFAULT 1,
+  shc TEXT DEFAULT '[]',            -- special handling codes, JSON list
+  shipper TEXT DEFAULT '',
+  consignee TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  arrived_flight TEXT DEFAULT '',   -- the sending VA's flight that brought it to the gateway
+  handed_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting',  -- waiting | claimed | delivered
+  carrier_va TEXT DEFAULT '',
+  carrier_pilot TEXT DEFAULT '',
+  carrier_flight TEXT DEFAULT '',
+  claimed_at TEXT DEFAULT '',
+  delivered_at TEXT DEFAULT '',
+  updated TEXT NOT NULL,
+  UNIQUE (from_va, ref)
+);
+CREATE INDEX IF NOT EXISTS shipments_waiting ON shipments (status, gateway);
+CREATE INDEX IF NOT EXISTS shipments_from ON shipments (from_va, updated);
+
+-- What happened to each shipment, in order.
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shipment_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  va TEXT NOT NULL,
+  kind TEXT NOT NULL,               -- handed | claimed | released | delivered
+  detail TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS events_shipment ON events (shipment_id, id);
