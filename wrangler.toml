@@ -13,8 +13,8 @@ routes = [ { pattern = "bridge.pac-va.com", custom_domain = true } ]
 directory = "./public"
 binding = "ASSETS"
 
-# Database. Run `npx wrangler d1 create interline-bridge-db` and paste the id it prints here.
+# Database (interline-bridge-db, created Nov 28, 2026).
 [[d1_databases]]
 binding = "DB"
 database_name = "interline-bridge-db"
-database_id = "PASTE-DATABASE-ID-HERE"
+database_id = "5e0aaadf-114a-4aaf-9c55-f766492b0eef"

@@ -21,10 +21,10 @@ Open PowerShell in this folder, then run each line:
 1. Log in to Cloudflare (skip if you're already logged in for PRA):
      npx wrangler login
 
-2. Create the database:
+2. The database is already created (interline-bridge-db) and its id is in
+   wrangler.toml. On a fresh Cloudflare account you would run
      npx wrangler d1 create interline-bridge-db
-   It prints a database_id. Open wrangler.toml in Notepad and paste it over
-   PASTE-DATABASE-ID-HERE. Save.
+   and paste the database_id it prints into wrangler.toml.
 
 3. Create the tables:
      npx wrangler d1 execute interline-bridge-db --remote --file=schema.sql
