@@ -130,4 +130,65 @@ assert.equal((await call('POST', '/api/admin/members', { code: 'X', name: 'too s
 assert.equal((await call('GET', '/api/nope')).status, 404);
 assert.equal((await call('GET', '/api/ping')).data.ok, true);
 
+// ------------------------------------------------ Discord-style webhooks (Nexus "Discord alerts")
+const arcR = await call('POST', '/api/admin/members', { code: 'ARC', name: 'Arctic Air', site: 'https://flyarcticair.com' }, ADMIN);
+const ARC = as(arcR.data.key);
+assert.equal((await call('POST', '/api/admin/members/hook', { code: 'ARC' })).status, 403, 'hooks are staff-issued');
+const hk = await call('POST', '/api/admin/members/hook', { code: 'ARC' }, ADMIN);
+assert.equal(hk.status, 201); assert.match(hk.data.url, /^https:\/\/bridge\.test\/api\/webhooks\/ARC\/[A-Za-z0-9_-]{16,64}$/);
+assert.equal(hk.data.auto, false, 'automatic delivery starts off');
+assert.equal((await call('POST', '/api/admin/members/hook', { code: 'ARC' }, ADMIN)).data.url, undefined, 'the address is shown once');
+assert.ok(!JSON.stringify(db.prepare('SELECT * FROM members').all()).includes(hk.data.url.split('/').pop()), 'hook tokens are stored hashed');
+const hookPath = new URL(hk.data.url).pathname;
+const hookPost = (msg, q = '') => call('POST', hookPath + q, msg);
+
+// PAC leaves a piece at Anchorage for Yakutat; Arctic Air claims it
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'ARC-1', gateway: 'PANC', dest: 'PAYA', description: 'Outboard motor parts', lb: 220 }] });
+await ARC.post('/api/v1/shipments/PAC-ARC-1/claim', { pilot: 'ARC0001' });
+
+let h = await hookPost({ username: 'Nexus', content: 'Send Event Test' });
+assert.equal(h.status, 204, 'answers like Discord');
+assert.equal((await hookPost({ content: 'test' }, '?wait=true')).status, 200, 'and with ?wait=true returns a message');
+assert.equal((await call('POST', hookPath.replace(/\/[^/]+$/, '/wrongwrongwrongwrong'), { content: 'x' })).status, 404, 'a wrong token is refused');
+assert.equal((await call('POST', hookPath, 'not json')).status, 400);
+
+// a Nexus-style embed: labelled fields
+const landed = { username: 'Arctic Air', embeds: [{ title: 'ACARS Landed', description: '**ARC412** has landed',
+  fields: [{ name: 'Flight', value: 'ARC412' }, { name: 'Departure', value: 'PANC - Anchorage' }, { name: 'Arrival', value: 'PAYA - Yakutat' }] }] };
+h = await hookPost(landed);
+let ev = (await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0];
+assert.deepEqual([ev.kind, ev.flight, ev.dep, ev.arr], ['landed', 'ARC412', 'PANC', 'PAYA'], JSON.stringify(ev));
+assert.deepEqual(ev.matches, ['PAC-ARC-1']); assert.deepEqual(ev.delivered, [], 'automatic delivery off: a match only');
+assert.equal(db.prepare("SELECT status FROM shipments WHERE id='PAC-ARC-1'").get().status, 'claimed');
+
+// a route written in the text, no fields
+await hookPost({ embeds: [{ title: 'Flight landed', description: 'ARC77 PANC → PAYA, -142 fpm' }] });
+ev = (await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0];
+assert.deepEqual([ev.kind, ev.dep, ev.arr], ['landed', 'PANC', 'PAYA'], JSON.stringify(ev));
+await hookPost({ embeds: [{ title: 'ACARS Flight Started', fields: [{ name: 'Departure', value: 'PANC' }, { name: 'Arrival', value: 'PAYA' }] }] });
+ev = (await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0];
+assert.equal(ev.kind, 'started'); assert.deepEqual(ev.matches, [], 'a start never delivers');
+
+// staff switch on automatic delivery: the next landing delivers
+assert.equal((await call('POST', '/api/admin/members/hook', { code: 'ARC', auto: true }, ADMIN)).data.auto, true);
+await hookPost(landed);
+ev = (await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0];
+assert.deepEqual(ev.delivered, ['PAC-ARC-1']);
+const del = (await PAC.get('/api/v1/shipments/PAC-ARC-1')).data;
+assert.equal(del.shipment.status, 'delivered'); assert.equal(del.shipment.carrier_flight, 'ARC412');
+assert.match(del.history.at(-1).detail, /ARC412 landed PAYA \(webhook\)/);
+await hookPost(landed);
+assert.deepEqual((await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0].delivered, [], 'delivered once only');
+
+// multipart, as Discord clients send with files
+const fd = new FormData(); fd.append('payload_json', JSON.stringify({ content: 'ARC9 landed PANC-PAYA' }));
+const mp = await worker.fetch(new Request('https://bridge.test' + hookPath, { method: 'POST', body: fd }), env);
+assert.equal(mp.status, 204);
+assert.equal((await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0].arr, 'PAYA');
+
+// a new address replaces the old one
+const hk2 = await call('POST', '/api/admin/members/hook', { code: 'ARC', new: true }, ADMIN);
+assert.equal((await hookPost({ content: 'x' })).status, 404, 'the old address stops working');
+assert.equal((await call('POST', new URL(hk2.data.url).pathname, { content: 'x' })).status, 204);
+
 console.log('Interline Bridge tests passed.');

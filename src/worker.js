@@ -13,6 +13,11 @@
 //   POST /api/v1/shipments/:id/claim    {pilot?, flight?}  "we'll take it"
 //   POST /api/v1/shipments/:id/release                     give a claimed piece back
 //   POST /api/v1/shipments/:id/deliver  {pilot?, flight?}  delivered (claims it first if nobody had)
+// Discord-style webhook (for VA systems that only speak Discord, like Nexus's "Discord alerts" mod):
+//   POST /api/webhooks/<CODE>/<hook token>       a Discord webhook message (JSON or multipart payload_json).
+//        The flight in it is read (landed / filed / started, flight number, departure, arrival). If it landed at
+//        the destination of a shipment that member has claimed, that shipment is a match; with hook_auto on, a
+//        match is delivered. Answers like Discord does (204, or 200 with ?wait=true).
 // Public:
 //   GET  /api/public/board        recent shipments and counts, no pilot names
 // Staff (header  X-Admin-Key: <ADMIN_KEY>):
@@ -20,6 +25,9 @@
 //   POST /api/admin/members         {code, name, site?}  add a member; its key is shown once
 //   POST /api/admin/members/rotate  {code}               new key for a member (the old one stops working)
 //   POST /api/admin/members/active  {code, active}       switch a member off or on
+//   POST /api/admin/members/hook    {code, auto?, new?}  the member's webhook address (new: a new token, shown once);
+//                                                       auto: true/false turns automatic delivery on or off
+//   GET  /api/admin/hooks?code=ARC                       the last 20 webhook messages from a member, as read
 // Secrets (wrangler secret put): ADMIN_KEY.  D1 binding: DB.
 
 const WAIT_DAYS = 30;          // a piece nobody picks up in a month drops off the waiting list
@@ -201,6 +209,89 @@ async function act(request, env, me, id, action) {
   return one(id, env);
 }
 
+// ------------------------------------------------------------ Discord-style webhooks
+const HOOK_MAX = 64 * 1024;
+const APT = "[A-Z][A-Z0-9]{3}";
+
+// Every piece of text in a Discord message: content, embed titles, descriptions, fields, author and footer.
+function hookText(msg) {
+  const parts = [], fields = [];
+  const add = (v) => { if (typeof v === "string" && v.trim()) parts.push(v.trim()); };
+  add(msg.content); add(msg.username);
+  for (const e of Array.isArray(msg.embeds) ? msg.embeds.slice(0, 10) : []) {
+    if (!e || typeof e !== "object") continue;
+    add(e.title); add(e.description); add(e.author && e.author.name); add(e.footer && e.footer.text);
+    for (const f of Array.isArray(e.fields) ? e.fields.slice(0, 25) : []) {
+      if (f && typeof f === "object") { fields.push([String(f.name || ""), String(f.value || "")]); add(f.name); add(f.value); }
+    }
+  }
+  return { text: parts.join("\n").replace(/[*_`~|>]/g, ""), fields };
+}
+
+// What a message says about the flight. Reads labelled fields first (Arrival: PAMC), then routes in the text (PANC → PAMC).
+function readFlight(msg) {
+  const { text, fields } = hookText(msg);
+  const clean = (v) => v.replace(/[*_`~|>]/g, "").toUpperCase();
+  const field = (re) => { const f = fields.find(([n]) => re.test(n)); return f ? clean(f[1]) : ""; };
+  const apt = (v) => { const m = v && v.match(new RegExp(`\\b(${APT})\\b`)); return m ? m[1] : ""; };
+  let dep = apt(field(/^\s*(dep|departure|origin|from)\b/i)), arr = apt(field(/^\s*(arr|arrival|destination|dest|to)\b/i));
+  if (!dep || !arr) {
+    const U = clean(text);
+    const m = U.match(new RegExp(`\\b(${APT})\\s*(?:→|->|➜|⇒|>|–|—|-|TO)\\s*(${APT})\\b`));
+    if (m) { dep = dep || m[1]; arr = arr || m[2]; }
+  }
+  const lower = text.toLowerCase();
+  const kind = /\b(landed|landing|arrived|touchdown|on blocks|in blocks)\b/.test(lower) ? "landed"
+    : /\b(pirep|filed|completed|accepted)\b/.test(lower) ? "filed"
+    : /\b(started|departed|departing|took off|takeoff|boarding|pushback)\b/.test(lower) ? "started" : "other";
+  let flight = field(/^\s*(flight|flight number|callsign|flt)\b/i).replace(/\s+/g, "").slice(0, 12);
+  if (!flight) { const m = clean(text).match(/\b([A-Z]{2,3}\s?\d{1,4}[A-Z]?)\b/); flight = m ? m[1].replace(/\s/g, "") : ""; }
+  return { kind, flight: flight.slice(0, 20), dep, arr };
+}
+
+async function hookMessage(request) {
+  const type = request.headers.get("content-type") || "";
+  if (type.includes("multipart/form-data")) {
+    const form = await request.formData();
+    const p = form.get("payload_json");
+    try { return { msg: JSON.parse(typeof p === "string" ? p : await p.text()), raw: String(p).slice(0, 4096) }; } catch { return null; }
+  }
+  const raw = await request.text();
+  if (raw.length > HOOK_MAX) return null;
+  try { const msg = JSON.parse(raw); return msg && typeof msg === "object" ? { msg, raw: raw.slice(0, 4096) } : null; } catch { return null; }
+}
+
+async function webhook(request, env, url, code, token) {
+  const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto FROM members WHERE code = ? AND active = 1").bind(code).first();
+  if (!who || !who.hook_hash || !safeEqual(who.hook_hash, await sha256hex(token))) return err("Unknown webhook.", 404);
+  if (Number(request.headers.get("content-length") || 0) > HOOK_MAX) return err("Message too large.", 413);
+  const got = await hookMessage(request);
+  if (!got) return err("Send a Discord webhook message (JSON).");
+  const f = readFlight(got.msg);
+  let matches = [];
+  if (f.arr && (f.kind === "landed" || f.kind === "filed")) {
+    const { results } = await env.DB.prepare(`SELECT id FROM shipments WHERE status = 'claimed' AND carrier_va = ? AND dest = ?
+                                              ${f.dep ? "AND gateway = ?" : ""} ORDER BY claimed_at LIMIT 50`)
+      .bind(...(f.dep ? [code, f.arr, f.dep] : [code, f.arr])).all();
+    matches = results.map((r) => r.id);
+  }
+  const delivered = [];
+  if (who.hook_auto && matches.length) {
+    const t = now();
+    for (const id of matches) {
+      const r = await env.DB.prepare(`UPDATE shipments SET status='delivered', carrier_flight=COALESCE(NULLIF(?, ''), carrier_flight),
+                                      delivered_at=?, updated=? WHERE id=? AND status='claimed' AND carrier_va=?`)
+        .bind(f.flight, t, t, id, code).run();
+      if (r.meta.changes) { delivered.push(id); await event(env, id, code, "delivered", `${f.flight || "Flight"} landed ${f.arr} (webhook)`); }
+    }
+  }
+  await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw) VALUES (?,?,?,?,?,?,?,?,?)`)
+    .bind(code, now(), f.kind, f.flight, f.dep, f.arr, JSON.stringify(delivered), JSON.stringify(matches), got.raw).run();
+  // answer like Discord: 204, or the "message" with ?wait=true
+  if (url.searchParams.get("wait") === "true") return json({ id: String(Date.now()), type: 0, content: "", channel_id: "interline-bridge" });
+  return new Response(null, { status: 204 });
+}
+
 // ------------------------------------------------------------ public board
 async function board(env) {
   const since = daysAgo(WAIT_DAYS);
@@ -219,6 +310,12 @@ async function board(env) {
 async function admin(request, env, path) {
   if (!env.ADMIN_KEY) return err("ADMIN_KEY is not set on the Worker (npx wrangler secret put ADMIN_KEY).", 503);
   if (!isAdmin(request, env)) return err("Wrong or missing admin key.", 403);
+  if (request.method === "GET" && path === "/api/admin/hooks") {
+    const code = clip(new URL(request.url).searchParams.get("code"), 6).toUpperCase();
+    const { results } = await env.DB.prepare(`SELECT id, va, at, kind, flight, dep, arr, delivered, matches, raw FROM hook_events
+                                              ${code ? "WHERE va = ?" : ""} ORDER BY id DESC LIMIT 20`).bind(...(code ? [code] : [])).all();
+    return json({ events: results.map((e) => ({ ...e, delivered: JSON.parse(e.delivered || "[]"), matches: JSON.parse(e.matches || "[]") })) });
+  }
   if (request.method === "GET" && path === "/api/admin/members") {
     const { results } = await env.DB.prepare("SELECT code, name, site, active, created FROM members ORDER BY created").all();
     return json({ members: results });
@@ -243,6 +340,25 @@ async function admin(request, env, path) {
     await env.DB.prepare("UPDATE members SET key_hash = ? WHERE code = ?").bind(await sha256hex(key), code).run();
     return json({ code, key, note: "The old key has stopped working." });
   }
+  if (path === "/api/admin/members/hook") {
+    const cur = await env.DB.prepare("SELECT hook_hash, hook_auto FROM members WHERE code = ?").bind(code).first();
+    const out = { code };
+    if (b.new || !cur.hook_hash) {
+      const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      await env.DB.prepare("UPDATE members SET hook_hash = ? WHERE code = ?").bind(await sha256hex(token), code).run();
+      out.url = `${new URL(request.url).origin}/api/webhooks/${code}/${token}`;
+      out.note = "Paste this address where the VA system asks for a Discord webhook URL. It is not shown again; send new:true for another.";
+    } else {
+      out.note = "This member already has a webhook address. Send new:true to replace it (the old one stops working).";
+    }
+    if (typeof b.auto === "boolean") {
+      await env.DB.prepare("UPDATE members SET hook_auto = ? WHERE code = ?").bind(b.auto ? 1 : 0, code).run();
+      out.auto = b.auto;
+    } else {
+      out.auto = !!cur.hook_auto;
+    }
+    return json(out, out.url ? 201 : 200);
+  }
   if (path === "/api/admin/members/active") {
     await env.DB.prepare("UPDATE members SET active = ? WHERE code = ?").bind(b.active ? 1 : 0, code).run();
     return json({ code, active: !!b.active });
@@ -263,6 +379,8 @@ export default {
         return board(env);
       }
       if (path.startsWith("/api/admin/")) return admin(request, env, path);
+      const hook = path.match(/^\/api\/webhooks\/([A-Z0-9]{2,6})\/([A-Za-z0-9_-]{16,64})$/);
+      if (hook) return request.method === "POST" ? webhook(request, env, url, hook[1], hook[2]) : err("Not found.", 404);
       if (!path.startsWith("/api/v1/")) return err("Not found.", 404);
 
       const me = await member(request, env);

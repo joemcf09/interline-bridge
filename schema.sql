@@ -8,7 +8,9 @@ CREATE TABLE IF NOT EXISTS members (
   site TEXT DEFAULT '',
   key_hash TEXT NOT NULL,
   active INTEGER DEFAULT 1,
-  created TEXT NOT NULL
+  created TEXT NOT NULL,
+  hook_hash TEXT DEFAULT '',        -- the member's Discord-style webhook token (hashed); see /api/webhooks
+  hook_auto INTEGER DEFAULT 0       -- 1: a landed/filed message delivers the matching claimed shipments
 );
 
 -- A piece of freight one VA delivered to a gateway, waiting for another VA to fly it onward.
@@ -50,3 +52,18 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS events_shipment ON events (shipment_id, id);
+
+-- Messages a member's VA system sent to its Discord-style webhook address (Nexus "Discord alerts" and similar).
+CREATE TABLE IF NOT EXISTS hook_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  va TEXT NOT NULL,
+  at TEXT NOT NULL,
+  kind TEXT DEFAULT '',             -- landed | filed | started | other, as read from the message
+  flight TEXT DEFAULT '',
+  dep TEXT DEFAULT '',
+  arr TEXT DEFAULT '',
+  delivered TEXT DEFAULT '[]',      -- shipment ids this message delivered (only with hook_auto on)
+  matches TEXT DEFAULT '[]',        -- claimed shipments it would deliver
+  raw TEXT DEFAULT ''               -- the message as received, clipped to 4 KB
+);
+CREATE INDEX IF NOT EXISTS hook_events_va ON hook_events (va, id);
