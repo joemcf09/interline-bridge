@@ -53,6 +53,31 @@ ADDING ANOTHER VA LATER (Heritage, Air Malpi...)
    list at the top of src/worker.js. A manual page for VAs without their own
    site code comes later.
 
+WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
+   Some VA systems can't call the Bridge's API but can post Discord webhooks
+   (Nexus's free "Discord alerts" mod has a Webhook Override per event). The
+   Bridge gives each member a webhook address that looks like a Discord one.
+   When a "landed" message arrives, the Bridge reads the flight (flight number,
+   departure, arrival) and finds that member's claimed shipments for that
+   airport. Automatic delivery starts OFF: messages are only recorded, so you
+   can check the Bridge reads them right before switching it on.
+
+   One time, on the live database (adds the columns and table):
+     npx wrangler d1 execute interline-bridge-db --remote --file=migrations/2026-11-30-webhooks.sql
+     npx wrangler deploy
+
+   For each member that needs one (example: Arctic Air). Add the member first
+   (step 6 above, code ARC), then get its address. It is printed ONCE:
+     curl.exe -X POST https://bridge.pac-va.com/api/admin/members/hook -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"ARC\"}"
+   They paste it into the override for "ACARS Landed" and press Send Event Test.
+
+   See what arrived and how the Bridge read it:
+     curl.exe https://bridge.pac-va.com/api/admin/hooks?code=ARC -H "X-Admin-Key: YOUR-ADMIN-KEY"
+   When real landings read correctly (kind "landed", the right dep and arr),
+   switch automatic delivery on:
+     curl.exe -X POST https://bridge.pac-va.com/api/admin/members/hook -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"ARC\",\"auto\":true}"
+   A leaked address: same call with \"new\":true prints a new one; the old stops.
+
 TESTS
      node tests/bridge.mjs
    Runs the real Worker against a throwaway database (needs Node 22 or newer).
