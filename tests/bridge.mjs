@@ -195,9 +195,9 @@ assert.equal((await call('POST', new URL(hk2.data.url).pathname, { content: 'x' 
 const jar = {};
 async function web(method, path, body, who = 'x') {
   const headers = { 'content-type': 'application/json', 'x-interline': '1', 'cf-connecting-ip': '10.0.0.' + (who.length) };
-  if (jar[who]) headers.cookie = jar[who];
+  if (jar[who]) headers.cookie = Object.entries(jar[who]).map(([k, v]) => `${k}=${v}`).join('; ');
   const r = await worker.fetch(new Request('https://bridge.test' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env);
-  const set = r.headers.get('set-cookie'); if (set) jar[who] = set.split(';')[0];
+  const set = r.headers.get('set-cookie'); if (set) { const [k, v] = set.split(';')[0].split('='); (jar[who] ||= {})[k] = v; }
   const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
   return { status: r.status, data };
 }
@@ -205,8 +205,9 @@ assert.equal((await web('GET', '/api/auth/me')).data.signed_in, false);
 assert.equal((await web('GET', '/api/staff/members')).status, 401, 'staff pages need a sign-in');
 assert.equal((await web('POST', '/api/auth/staff', { key: 'nope' }, 'staff')).status, 403);
 assert.equal((await web('POST', '/api/auth/staff', { key: 'bridge-staff-key-123' }, 'staff')).status, 200);
-assert.equal((await web('GET', '/api/auth/me', undefined, 'staff')).data.role, 'staff');
-const noHeader = await worker.fetch(new Request('https://bridge.test/api/staff/invite', { method: 'POST', headers: { cookie: jar.staff, 'content-type': 'application/json' }, body: '{}' }), env);
+assert.equal((await web('GET', '/api/auth/me?as=staff', undefined, 'staff')).data.role, 'staff');
+assert.equal((await web('GET', '/api/auth/me', undefined, 'staff')).data.signed_in, false, 'a staff sign-in is not an airline sign-in');
+const noHeader = await worker.fetch(new Request('https://bridge.test/api/staff/invite', { method: 'POST', headers: { cookie: 'ib_staff=' + jar.staff.ib_staff, 'content-type': 'application/json' }, body: '{}' }), env);
 assert.equal(noHeader.status, 403, 'a cross-site form post (no X-Interline header) is refused');
 
 // a brand-new airline: Pacific Northwest Cargo
@@ -223,7 +224,18 @@ assert.equal((await web('GET', '/api/join/' + joinTok, undefined, 'other')).stat
 let me = (await web('GET', '/api/auth/me', undefined, 'eddie')).data;
 assert.equal(me.member.code, 'PNW'); assert.equal(me.account.email, 'eddie@pnw.test');
 assert.ok(!JSON.stringify(db.prepare('SELECT * FROM accounts').all()).includes('moose-and-freight'), 'passwords are stored hashed');
-assert.equal((await web('GET', '/api/staff/members', undefined, 'eddie')).status, 403, 'an airline contact is not staff');
+assert.equal((await web('GET', '/api/staff/members', undefined, 'eddie')).status, 401, 'an airline contact is not staff');
+
+// staff and airline sign-ins live side by side in one browser (the founder runs both)
+await web('POST', '/api/auth/staff', { key: 'bridge-staff-key-123' }, 'both');
+let jb = await web('POST', '/api/staff/invite', { code: 'PNW', contact_name: 'Joseph' }, 'both');
+await web('POST', '/api/join/' + jb.data.link.split('/').pop(), { name: 'Joseph', email: 'ops+pnw@pac.test', password: 'both-at-once' }, 'both');
+assert.equal((await web('GET', '/api/my/freight', undefined, 'both')).status, 200, 'airline pages work');
+assert.equal((await web('GET', '/api/staff/members', undefined, 'both')).status, 200, 'and staff pages still work after joining');
+await web('POST', '/api/auth/logout?as=staff', {}, 'both');
+assert.equal((await web('GET', '/api/staff/members', undefined, 'both')).status, 401);
+assert.equal((await web('GET', '/api/my/freight', undefined, 'both')).status, 200, 'signing out of staff keeps the airline sign-in');
+db.prepare("UPDATE accounts SET active = 0 WHERE email = 'ops+pnw@pac.test'").run();
 
 // sign out, sign back in, wrong password
 await web('POST', '/api/auth/logout', {}, 'eddie');

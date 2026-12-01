@@ -414,21 +414,23 @@ function cookieOf(request, name) {
   const m = (request.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
   return m ? m[1] : "";
 }
-const sessionCookie = (tok, days) => `ib_s=${tok}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${days * 86400}`;
+// staff and airline sign-ins use separate cookies, so one person can be signed in as both in the same browser
+const COOKIE = { staff: "ib_staff", member: "ib_s" };
+const sessionCookie = (tok, days, role = "member") => `${COOKIE[role]}=${tok}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${days * 86400}`;
 
 async function startSession(env, role, accountId) {
   const tok = token(32);
   await env.DB.prepare("INSERT INTO sessions (token_hash, account_id, role, created, expires) VALUES (?,?,?,?,?)")
     .bind(await sha256hex(tok), accountId ?? null, role, now(), daysFromNow(role === "staff" ? 1 : SESSION_DAYS)).run();
-  return sessionCookie(tok, role === "staff" ? 1 : SESSION_DAYS);
+  return sessionCookie(tok, role === "staff" ? 1 : SESSION_DAYS, role);
 }
 
 // The signed-in person: {role:"staff"} or {role:"member", account, member}. Browser calls must also send X-Interline: 1
 // (a page on another site can't add that header, so a stolen click can't act for the user).
-async function session(request, env) {
-  const tok = cookieOf(request, "ib_s");
+async function session(request, env, role = "member") {
+  const tok = cookieOf(request, COOKIE[role]);
   if (!tok) return null;
-  const s = await env.DB.prepare("SELECT * FROM sessions WHERE token_hash = ? AND expires > ?").bind(await sha256hex(tok), now()).first();
+  const s = await env.DB.prepare("SELECT * FROM sessions WHERE token_hash = ? AND expires > ? AND role = ?").bind(await sha256hex(tok), now(), role).first();
   if (!s) return null;
   if (s.role === "staff") return env.ADMIN_KEY ? { role: "staff" } : null;
   const a = await env.DB.prepare("SELECT id, member_code, name, email, last_login FROM accounts WHERE id = ? AND active = 1").bind(s.account_id).first();
@@ -440,16 +442,17 @@ const browserCall = (request) => request.method === "GET" || request.headers.get
 
 async function authRoutes(request, env, path) {
   if (!browserCall(request)) return err("Missing X-Interline header.", 403);
+  const as = new URL(request.url).searchParams.get("as") === "staff" ? "staff" : "member";
   if (path === "/api/auth/me") {
-    const me = await session(request, env);
+    const me = await session(request, env, as);
     if (!me) return json({ signed_in: false });
     return json({ signed_in: true, role: me.role, account: me.account || null, member: me.member || null });
   }
   if (request.method !== "POST") return err("Not found.", 404);
   if (path === "/api/auth/logout") {
-    const tok = cookieOf(request, "ib_s");
+    const tok = cookieOf(request, COOKIE[as]);
     if (tok) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256hex(tok)).run();
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0) });
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0, as) });
   }
   if (await tooManyLogins(env, request)) return err("Too many sign-in attempts. Wait 15 minutes and try again.", 429);
   const b = (await readJson(request)) || {};
@@ -670,10 +673,10 @@ export default {
       if (join) return joinRoutes(request, env, join[1]);
       if (path.startsWith("/api/my/") || path.startsWith("/api/staff/")) {
         if (!browserCall(request)) return err("Missing X-Interline header.", 403);
-        const me = await session(request, env);
-        if (!me) return err("Sign in first.", 401);
-        if (path.startsWith("/api/staff/")) return me.role === "staff" ? staffRoutes(request, env, url, path) : err("Interline staff only.", 403);
-        return me.role === "member" ? myRoutes(request, env, url, path, me) : err("Sign in as an airline contact for this page.", 403);
+        const staffPath = path.startsWith("/api/staff/");
+        const me = await session(request, env, staffPath ? "staff" : "member");
+        if (!me) return err(staffPath ? "Sign in as Interline staff first." : "Sign in first.", 401);
+        return staffPath ? staffRoutes(request, env, url, path) : myRoutes(request, env, url, path, me);
       }
       const hook = path.match(/^\/api\/webhooks\/([A-Z0-9]{2,6})\/([A-Za-z0-9_-]{16,64})$/);
       if (hook) return request.method === "POST" ? webhook(request, env, url, hook[1], hook[2]) : err("Not found.", 404);
