@@ -319,4 +319,74 @@ for (const pth of ['/app', '/staff', '/signin', '/join/abc', '/app/freight']) {
   assert.equal(await r.text(), 'APP /app', pth + ' (never /app.html, which Cloudflare redirects and the page would lose /staff)');
 }
 
+// ------------------------------------------------ networks, crew page, Discord alerts, digest, give-back
+const posted = []; const realFetch = globalThis.fetch;
+globalThis.fetch = async (u, o) => { posted.push({ url: String(u), body: JSON.parse(o.body) }); return new Response(null, { status: 204 }); };
+const HOOK = 'https://discord.com/api/webhooks/123456789012/abcdefghijklmnopqrstuvwxyz_ABCDE';
+// ARC (signed in as 'arc3') sets its network, crew code and alerts
+assert.equal((await web('POST', '/api/my/crew', { network: { gateways: { panc: 'PAYA PALJ, PAGA', PAFA: [] } } }, 'arc3')).status, 200);
+assert.equal((await web('POST', '/api/my/crew', { network: { gateways: { PANC: ['bad!'] } } }, 'arc3')).status, 400);
+assert.equal((await web('POST', '/api/my/crew', { crew_code: 'abc' }, 'arc3')).status, 400, 'crew codes need 6 characters');
+assert.equal((await web('POST', '/api/my/crew', { discord_webhook: 'https://evil.example/hook' }, 'arc3')).status, 400, 'only Discord webhooks');
+assert.equal((await web('POST', '/api/my/crew', { crew_code: 'Moose-River-412', discord_webhook: HOOK, alert_mode: 'each', giveback_hours: 72 }, 'arc3')).status, 200);
+assert.equal((await web('POST', '/api/my/crew', { giveback_hours: 2 }, 'arc3')).status, 400);
+let crew = (await web('GET', '/api/my/crew', undefined, 'arc3')).data;
+assert.deepEqual(crew.network.gateways, { PANC: ['PAYA', 'PALJ', 'PAGA'], PAFA: [] });
+assert.ok(crew.crew_code_set && crew.discord_set && !JSON.stringify(crew).includes('abcdefghijklmnop'), 'the webhook token is masked');
+assert.ok(!JSON.stringify(db.prepare("SELECT * FROM members WHERE code='ARC'").get()).includes('Moose-River'), 'crew code stored hashed');
+assert.equal((await web('POST', '/api/my/crew/test', {}, 'arc3')).status, 200);
+assert.equal(posted.at(-1).url, HOOK);
+
+// the public networks list (PAC reads it)
+const nets = (await call('GET', '/api/public/networks')).data;
+assert.deepEqual(nets.members.find((m) => m.code === 'ARC').gateways.PANC, ['PAYA', 'PALJ', 'PAGA']);
+
+// PAC hands over freight: one piece ARC flies to, one it doesn't, one at a gateway it doesn't use
+posted.length = 0;
+await PAC.post('/api/v1/shipments', { shipments: [
+  { ref: 'NET-1', gateway: 'PANC', dest: 'PALJ', dest_name: 'Port Alsworth', description: 'Vaccines', lb: 35, note: 'Keep at 2-8 °C', arrived_flight: 'PAC8404' },
+  { ref: 'NET-2', gateway: 'PANC', dest: 'PADL', description: 'Lab kits', lb: 180 },
+  { ref: 'NET-3', gateway: 'KSEA', dest: 'KBFI', description: 'Not ARC', lb: 10 }] });
+const toArc = posted.filter((x) => x.url === HOOK);
+assert.equal(toArc.length, 1, 'one alert for the batch');
+assert.match(toArc[0].body.embeds[0].description, /Vaccines/); assert.doesNotMatch(toArc[0].body.embeds[0].description, /Lab kits|Not ARC/, 'only freight ARC flies to');
+assert.match(toArc[0].body.content, /\/crew\/ARC$/);
+
+// the crew page: ARC's gateways, its destinations
+let cp = (await call('GET', '/api/public/crew/ARC')).data;
+assert.ok(cp.waiting.some((x) => x.id === 'PAC-NET-1') && !cp.waiting.some((x) => x.id === 'PAC-NET-2' || x.id === 'PAC-NET-3'));
+assert.equal(cp.crew_ready, true); assert.equal(cp.giveback_hours, 72);
+const crewPost = (what, id, body) => web('POST', `/api/crew/ARC/${what}/${id}`, body, 'crew-pilot-x');
+assert.equal((await crewPost('claim', 'PAC-NET-1', { pilot: 'ARC0012', code: 'wrong-code' })).status, 403);
+assert.equal((await crewPost('claim', 'PAC-NET-3', { pilot: 'ARC0012', code: 'moose-river-412' })).status, 409, 'not one of ARC\'s gateways');
+let cl = await crewPost('claim', 'PAC-NET-1', { pilot: 'arc0012', code: '  moose-river-412 ' });
+assert.equal(cl.status, 200, JSON.stringify(cl.data)); assert.equal(cl.data.shipment.carrier_pilot, 'ARC0012'); assert.equal(cl.data.shipment.carrier_va, 'ARC');
+cp = (await call('GET', '/api/public/crew/ARC')).data;
+assert.ok(cp.taken.some((x) => x.id === 'PAC-NET-1' && x.pilot === 'ARC0012' && x.due), 'shows as taken, with a due time');
+assert.equal((await crewPost('release', 'PAC-NET-1', { pilot: 'ARC0099', code: 'moose-river-412' })).status, 409, 'only that pilot gives it back');
+assert.equal((await crewPost('release', 'PAC-NET-1', { pilot: 'ARC0012', code: 'moose-river-412' })).status, 200);
+await crewPost('claim', 'PAC-NET-1', { pilot: 'ARC0012', code: 'moose-river-412' });
+assert.equal((await worker.fetch(new Request('https://bridge.test/api/crew/ARC/claim/PAC-NET-1', { method: 'POST', body: '{}' }), env)).status, 404, 'needs the X-Interline header');
+
+// the hourly job: give-back after 72 h, digest for an airline on digests
+db.prepare("UPDATE shipments SET claimed_at = '2020-01-01T00:00:00Z' WHERE id = 'PAC-NET-1'").run();
+const jobs = []; await worker.scheduled({}, env, { waitUntil: (p) => jobs.push(p) }); const res = await Promise.all(jobs);
+assert.equal(res[0].released, 1);
+const back = (await PAC.get('/api/v1/shipments/PAC-NET-1')).data;
+assert.equal(back.shipment.status, 'waiting'); assert.match(back.history.at(-1).detail, /Not delivered within 72 h \(ARC0012\)/);
+await web('POST', '/api/my/crew', { alert_mode: 'digest' }, 'arc3');
+db.prepare("UPDATE members SET digest_at = '' WHERE code = 'ARC'").run();
+posted.length = 0;
+const jobs2 = []; await worker.scheduled({}, env, { waitUntil: (p) => jobs2.push(p) }); const res2 = await Promise.all(jobs2);
+assert.equal(res2[0].digests, 1); assert.match(posted[0].body.embeds[0].title, /new interline/);
+posted.length = 0;
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'NET-4', gateway: 'PANC', dest: 'PAYA', description: 'Outboard parts', lb: 90 }] });
+assert.equal(posted.filter((x) => x.url === HOOK).length, 0, 'on digests, no alert per piece');
+const jobs3 = []; await worker.scheduled({}, env, { waitUntil: (p) => jobs3.push(p) }); assert.equal((await Promise.all(jobs3))[0].digests, 0, 'digests every 6 hours, not every hour');
+globalThis.fetch = realFetch;
+for (const pth of ['/crew/ARC']) {
+  const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });
+  assert.equal(await r.text(), 'APP /app', pth);
+}
+
 console.log('Interline Bridge tests passed.');

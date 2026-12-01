@@ -13,7 +13,13 @@ CREATE TABLE IF NOT EXISTS members (
   hook_auto INTEGER DEFAULT 0,      -- 1: a landed/filed message delivers the matching claimed shipments
   hook_token TEXT DEFAULT '',       -- the webhook token, so the airline's contact can see and copy its address
   key_set_at TEXT DEFAULT '',       -- when the airline last made an API key
-  last_api_at TEXT DEFAULT ''       -- last call with the API key (updated at most every 10 minutes)
+  last_api_at TEXT DEFAULT '',      -- last call with the API key (updated at most every 10 minutes)
+  network TEXT DEFAULT '{}',        -- {"gateways": {"PANC": ["PALJ", ...]}}: where the airline takes freight on from, and to
+  crew_hash TEXT DEFAULT '',        -- the crew code pilots claim with (hashed)
+  discord_hook TEXT DEFAULT '',     -- the airline's own Discord webhook for new-freight alerts
+  alert_mode TEXT DEFAULT 'each',   -- each | digest (every 6 hours) | off
+  giveback_hours INTEGER DEFAULT 0, -- a claimed piece not delivered in this many hours goes back on the board (0: never)
+  digest_at TEXT DEFAULT ''         -- when the last digest went out
 );
 
 -- A piece of freight one VA delivered to a gateway, waiting for another VA to fly it onward.

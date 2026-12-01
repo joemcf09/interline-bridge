@@ -18,3 +18,7 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "interline-bridge-db"
 database_id = "5e0aaadf-114a-4aaf-9c55-f766492b0eef"
+
+# Every hour: Discord digests, and claimed pieces past an airline's give-back time go back on the board.
+[triggers]
+crons = ["7 * * * *"]

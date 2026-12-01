@@ -72,6 +72,15 @@ MEMBER ACCOUNTS (THE WEB APP)  ← the everyday way to run the Bridge
      - Team: invite teammates, remove them. Account: change password.
    No more curl commands for any of this. The admin calls below still work.
 
+CREW PAGE, NETWORKS, DISCORD ALERTS, WIDGET (December 2026)
+   One time, on the live database, then deploy (the deploy also turns on the hourly job):
+     npx wrangler d1 execute interline-bridge-db --remote --file=migrations/2026-12-01-crew-network.sql --yes
+     npx wrangler deploy
+   Each airline, on Connection › Your network and crew: its gateways and the airports it flies on to,
+   a crew code for its pilots, a Discord webhook for alerts (each piece, or every 6 hours), and a
+   give-back time. Pilots claim at /crew/<CODE>. PAC reads every member's network from
+   /api/public/networks. The guide for members is /connect.html.
+
 WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
    Some VA systems can't call the Bridge's API but can post Discord webhooks
    (Nexus's free "Discord alerts" mod has a Webhook Override per event). The
