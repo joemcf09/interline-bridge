@@ -13,6 +13,7 @@
 //   POST /api/v1/shipments/:id/claim    {pilot?, flight?}  "we'll take it"
 //   POST /api/v1/shipments/:id/release                     give a claimed piece back
 //   POST /api/v1/shipments/:id/deliver  {pilot?, flight?}  delivered (claims it first if nobody had)
+//   GET  /api/v1/network   POST /api/v1/network {gateways: {PANC: ["PALJ"], KCVG: []}}  this member's gateways (empty list: anywhere)
 // Discord-style webhook (for VA systems that only speak Discord, like Nexus's "Discord alerts" mod):
 //   POST /api/webhooks/<CODE>/<hook token>       a Discord webhook message (JSON or multipart payload_json).
 //        The flight in it is read (landed / filed / started, flight number, departure, arrival). If it landed at
@@ -880,6 +881,15 @@ export default {
       const get = request.method === "GET", post = request.method === "POST";
       if (get && path === "/api/v1/me") return json({ member: me });
       if (post && path === "/api/v1/shipments") return handOver(request, env, me);
+      if (path === "/api/v1/network") {
+        if (get) return json({ network: parseNet((await env.DB.prepare("SELECT network FROM members WHERE code = ?").bind(me.code).first()).network) });
+        if (post) {
+          const c = cleanNetwork(await readJson(request));
+          if (c.error) return err(c.error);
+          await env.DB.prepare("UPDATE members SET network = ? WHERE code = ?").bind(JSON.stringify(c.network), me.code).run();
+          return json({ ok: true, network: c.network });
+        }
+      }
       if (get && path === "/api/v1/shipments/waiting") return waiting(url, env, me);
       if (get && path === "/api/v1/shipments/carrying") return carrying(env, me);
       if (get && path === "/api/v1/shipments/sent") return sent(url, env, me);

@@ -383,6 +383,11 @@ posted.length = 0;
 await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'NET-4', gateway: 'PANC', dest: 'PAYA', description: 'Outboard parts', lb: 90 }] });
 assert.equal(posted.filter((x) => x.url === HOOK).length, 0, 'on digests, no alert per piece');
 const jobs3 = []; await worker.scheduled({}, env, { waitUntil: (p) => jobs3.push(p) }); assert.equal((await Promise.all(jobs3))[0].digests, 0, 'digests every 6 hours, not every hour');
+// a member with its own code publishes its network with its key (PAC does this every hour)
+assert.equal((await PAC.post('/api/v1/network', { gateways: { KCVG: [], PANC: [] } })).status, 200);
+assert.deepEqual((await PAC.get('/api/v1/network')).data.network.gateways, { KCVG: [], PANC: [] });
+assert.ok((await call('GET', '/api/public/networks')).data.members.some((m) => m.code === 'PAC' && 'KCVG' in m.gateways));
+assert.equal((await PAC.post('/api/v1/network', { gateways: { 'X!': [] } })).status, 400);
 globalThis.fetch = realFetch;
 for (const pth of ['/crew/ARC']) {
   const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });
