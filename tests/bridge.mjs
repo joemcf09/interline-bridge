@@ -304,7 +304,7 @@ assert.equal((await web('POST', '/api/auth/login', { email: 'eddie@pnw.test', pa
 const assets = { fetch: async (req) => new Response('APP ' + new URL(req.url).pathname) };
 for (const pth of ['/app', '/staff', '/signin', '/join/abc', '/app/freight']) {
   const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });
-  assert.equal(await r.text(), 'APP /app.html', pth);
+  assert.equal(await r.text(), 'APP /app', pth + ' (never /app.html, which Cloudflare redirects and the page would lose /staff)');
 }
 
 console.log('Interline Bridge tests passed.');

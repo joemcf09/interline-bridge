@@ -654,7 +654,8 @@ export default {
       if (!env.ASSETS) return new Response("Not found", { status: 404 });
       // the web app: sign-in, invite links, the airline's pages and staff pages are all /app.html
       if (path === "/app" || path === "/staff" || path === "/signin" || path.startsWith("/join/") || path.startsWith("/app/"))
-        return env.ASSETS.fetch(new Request(new URL("/app.html", url), request));
+        // ask for "/app", not "/app.html": Cloudflare redirects .html addresses to the bare name, which would lose /staff
+        return env.ASSETS.fetch(new Request(new URL("/app", url), request));
       return env.ASSETS.fetch(request);
     }
     try {
