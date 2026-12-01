@@ -33,7 +33,7 @@ a{color:var(--navy)}
 .card h2{font-size:20px}
 .stack{display:flex;flex-direction:column;gap:16px}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.grid-staff{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:start}
+.grid-staff{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px;align-items:start}
 @media(max-width:860px){.grid2,.grid-staff{grid-template-columns:1fr}}
 .lbl{display:block;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
 .muted{color:var(--muted)}.small{font-size:12.5px}
@@ -118,11 +118,12 @@ const S = { me: null };
 async function boot() {
   const p = location.pathname;
   const join = p.match(/^\/join\/([A-Za-z0-9_-]+)$/);
-  try { S.me = await api("/api/auth/me"); } catch (e) { S.me = { signed_in: false }; }
+  S.as = p === "/staff" ? "staff" : "member";       // staff and airline sign-ins are separate: both can be on at once
+  try { S.me = await api(`/api/auth/me?as=${S.as}`); } catch (e) { S.me = { signed_in: false }; }
   renderWho();
   if (join) return joinPage(join[1]);
-  if (!S.me.signed_in) return signinPage(p === "/staff" ? "staff" : "member");
-  if (S.me.role === "staff") { if (p !== "/staff") history.replaceState(null, "", "/staff"); return staffPage(); }
+  if (!S.me.signed_in) return signinPage(S.as);
+  if (S.me.role === "staff") return staffPage();
   if (p !== "/app" && !p.startsWith("/app/")) history.replaceState(null, "", "/app");
   return memberPage();
 }
@@ -130,8 +131,8 @@ function renderWho() {
   const w = $("#who"), sub = $("#barSub");
   if (!S.me?.signed_in) { w.innerHTML = `<a href="/" class="small">Public board</a>`; sub.textContent = "Bridge"; return; }
   sub.textContent = S.me.role === "staff" ? "Bridge · Staff" : `Bridge · ${S.me.member.name}`;
-  w.innerHTML = `<span>${S.me.role === "staff" ? "Interline staff" : esc(S.me.account.name) + " · " + esc(S.me.member.code)}</span><button type="button" id="signout">Sign out</button>`;
-  $("#signout").onclick = async () => { await api("/api/auth/logout", {}); location.href = "/signin"; };
+  w.innerHTML = `<a class="small" href="${S.as === "staff" ? "/app" : "/staff"}" style="color:#C9D3DE">${S.as === "staff" ? "My airline" : "Staff"}</a><span>${S.me.role === "staff" ? "Interline staff" : esc(S.me.account.name) + " · " + esc(S.me.member.code)}</span><button type="button" id="signout">Sign out</button>`;
+  $("#signout").onclick = async () => { await api(`/api/auth/logout?as=${S.as}`, {}); location.href = S.as === "staff" ? "/staff" : "/signin"; };
 }
 
 /* ---------------------------------------------------------------- sign in */
@@ -331,7 +332,7 @@ function accountTab() {
 
 /* ---------------------------------------------------------------- staff */
 async function staffPage() {
-  $("#root").innerHTML = `<div class="wrap"><div class="grid-staff"><div class="stack" id="members"><p class="muted">Loading members…</p></div>
+  $("#root").innerHTML = `<div class="wrap" style="max-width:1360px"><div class="grid-staff"><div class="stack" id="members"><p class="muted">Loading members…</p></div>
     <div class="stack"><div class="card"><h2>Invite an airline</h2>
       <p class="muted small" style="margin:6px 0 0">A new code adds the airline. An existing code adds another contact, or lets a contact who lost their password set a new one.</p>
       <form id="inf"><div class="row"><div class="field" style="max-width:110px"><label class="lbl" for="ic">Code</label><input id="ic" maxlength="6" required style="text-transform:uppercase" placeholder="FAX"></div>
@@ -362,7 +363,7 @@ async function loadMembers() {
   const conn = (m) => !m.active ? `<span class="st bad">Switched off</span>` : [m.connection.api ? `<span class="st ok">API key</span>` : "", m.connection.hook ? `<span class="st ${m.connection.last_hook ? "ok" : "held"}">Webhook${m.connection.hook_auto ? " · auto" : m.connection.last_hook ? "" : " · no messages yet"}</span>` : ""].filter(Boolean).join(" ") || (m.people.length ? `<span class="st ok">Manual board</span>` : m.pending.length ? `<span class="st wait">Invite pending</span>` : `<span class="st off">Not set up</span>`);
   box.innerHTML = `<div class="card navy"><div class="row"><h2 style="font-size:22px">Member airlines</h2><span class="muted small" style="margin-left:auto">${d.members.length} members · ${connected} set up</span></div>
     <div class="tablebox"><table><tr><th>Airline</th><th>Contacts</th><th>Connection</th><th>Freight</th><th>Last activity</th><th></th></tr>
-    ${d.members.map((m) => `<tr><td><b>${esc(m.code)}</b> ${esc(m.name)}</td>
+    ${d.members.map((m) => `<tr><td style="min-width:150px"><b>${esc(m.code)}</b> ${esc(m.name)}</td>
       <td class="small">${m.people.length ? m.people.map((p) => esc(p.name)).join(", ") : m.pending.length ? `<span class="muted">invite sent ${when(m.pending[0].created)}</span>` : `<span class="muted">none</span>`}</td>
       <td>${conn(m)}</td><td class="small">${m.counts.handed} handed · ${m.counts.delivered} delivered${m.counts.carrying ? ` · ${m.counts.carrying} carrying` : ""}</td>
       <td class="small">${m.activity ? `${esc(m.activity.kind)} ${when(m.activity.at)}` : "–"}</td><td><button class="linkbtn" data-manage="${esc(m.code)}">Manage</button></td></tr>
