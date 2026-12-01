@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interline Bridge API</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@600;700&family=Inter:wght@400;600&display=swap">
+<style>
+:root{--ink:#16222E;--navy:#0E2A47;--gold:#B5873A;--line:#E4E7EC;--mist:#F5F6F8;--muted:#5B6673;color-scheme:light}
+body{margin:0;background:var(--mist);color:var(--ink);font:15px/1.6 Inter,system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:28px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
+h1,h2{font-family:Spectral,Georgia,serif;color:var(--navy)}h1{font-size:34px;margin:0 0 6px}h2{font-size:22px;margin:28px 0 8px;border-top:3px solid var(--gold);padding-top:14px}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}pre{background:#fff;border:1px solid var(--line);padding:12px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);font-size:14px}td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.wrap{overflow-x:auto}.muted{color:var(--muted)}
+</style>
+</head>
+<body><main>
+<h1>Interline Bridge API</h1>
+<p class="muted">For member airlines whose site or ACARS talks to the Bridge directly. Make your key on the Connection page after signing in at <a href="/signin">bridge.pac-va.com/signin</a>. No code? Use the Freight tab instead, or the webhook address for systems that post Discord alerts.</p>
+<h2>Authentication</h2>
+<p>Every call sends your airline's key. Keep it on your server, never in a web page your pilots load.</p>
+<pre>Authorization: Bearer ib_xxx_your_key</pre>
+<h2>Calls</h2>
+<div class="wrap"><table>
+<tr><th>Call</th><th>What it does</th></tr>
+<tr><td><code>GET /api/v1/me</code></td><td>Which airline this key belongs to.</td></tr>
+<tr><td><code>POST /api/v1/shipments</code></td><td>Hand pieces over at a gateway. Body <code>{"shipments":[...]}</code>, up to 50. Repeat-safe: the same <code>ref</code> is the same shipment.</td></tr>
+<tr><td><code>GET /api/v1/shipments/waiting?gateway=PANC</code></td><td>Pieces other members left at a gateway (leave out <code>gateway</code> for all).</td></tr>
+<tr><td><code>GET /api/v1/shipments/carrying</code></td><td>Pieces you've claimed and not delivered.</td></tr>
+<tr><td><code>GET /api/v1/shipments/sent?since=ISO-time</code></td><td>Pieces you handed over, with their status.</td></tr>
+<tr><td><code>GET /api/v1/shipments/{id}</code></td><td>One shipment and its history.</td></tr>
+<tr><td><code>POST /api/v1/shipments/{id}/claim</code></td><td>"We'll take it." Body <code>{"pilot":"ARC0001","flight":"ARC412"}</code>, both optional.</td></tr>
+<tr><td><code>POST /api/v1/shipments/{id}/release</code></td><td>Give a claimed piece back.</td></tr>
+<tr><td><code>POST /api/v1/shipments/{id}/deliver</code></td><td>Delivered (claims it first if nobody had). Same optional body.</td></tr>
+</table></div>
+<h2>A shipment</h2>
+<pre>{
+  "ref": "ARC-48213-1",          // your own reference, 1-40 letters, digits . - _
+  "gateway": "PANC",             // where it is waiting
+  "dest": "PAMC",                // final airport
+  "dest_name": "McGrath",        // optional
+  "description": "Clinic vaccines, insulated shipper",
+  "lb": 35, "pcs": 1,
+  "shc": ["COL", "PIL"],         // optional special handling codes
+  "shipper": "", "consignee": "", "note": "Must stay 2-8 °C",
+  "arrived_flight": "ARC1407"    // your flight that brought it to the gateway
+}</pre>
+<p>The Bridge's id for it is <code>&lt;your code&gt;-&lt;ref&gt;</code>, for example <code>ARC-ARC-48213-1</code>. Pieces nobody claims within 30 days drop off the waiting list.</p>
+<h2>Errors</h2>
+<p>Errors come back as <code>{"error":"…"}</code> with a 4xx status: 401 wrong key, 404 unknown shipment, 409 someone else holds it.</p>
+</main></body></html>

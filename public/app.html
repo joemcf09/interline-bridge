@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Interline Bridge</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+:root{--ink:#16222E;--navy:#0E2A47;--navy-900:#091D33;--gold:#B5873A;--gold-700:#7B6230;--gold-bright:#D8AD53;--paper:#fff;--mist:#F5F6F8;--line:#E4E7EC;--hair:#EDEFF2;--muted:#5B6673;
+--ok:#1F7A4D;--ok-wash:#E5F4EC;--wait:#8A5A00;--wait-wash:#FBF1DC;--held:#1D4E89;--held-wash:#E7F0FB;--bad:#A3261B;--bad-wash:#FBEAE8;
+--serif:"Spectral",Georgia,"Times New Roman",serif;--sans:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace;color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--mist);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--serif);color:var(--navy);font-weight:600;margin:0;line-height:1.2;text-wrap:balance}
+a{color:var(--navy)}
+.bar{background:var(--navy-900);color:#fff;min-height:56px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left))}
+.bar a{color:#fff;text-decoration:none}.bar b{letter-spacing:.09em;font-weight:700}
+.bar .sub{color:#C9D3DE;font-size:13px;border-left:1px solid #2B4361;padding-left:12px}
+.bar .who{margin-left:auto;font-size:13px;color:#C9D3DE;display:flex;gap:12px;align-items:center}
+.bar .who button{background:none;border:1px solid #2B4361;color:#fff;padding:5px 10px;font:600 12.5px var(--sans);cursor:pointer}
+.wrap{max-width:1180px;margin:0 auto;padding:22px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
+.narrow{max-width:520px}
+.head{background:var(--paper);border-bottom:1px solid var(--line)}
+.head .wrap{padding-bottom:0}
+.tabs{display:flex;gap:2px;overflow-x:auto;margin-top:12px}
+.tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 16px;font:600 14.5px var(--sans);color:var(--muted);cursor:pointer;white-space:nowrap}
+.tabs button[aria-selected="true"]{color:var(--navy);border-bottom-color:var(--gold)}
+.card{background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--gold);padding:18px 20px;min-width:0}
+.card.navy{border-top-color:var(--navy)}.card.blue{border-top-color:var(--held)}.card.green{border-top-color:var(--ok)}
+.card h2{font-size:20px}
+.stack{display:flex;flex-direction:column;gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid-staff{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:860px){.grid2,.grid-staff{grid-template-columns:1fr}}
+.lbl{display:block;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.muted{color:var(--muted)}.small{font-size:12.5px}
+.mono{font-family:var(--mono)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;font:600 13.5px var(--sans);background:var(--navy);color:#fff;border:1.5px solid var(--navy);cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn:hover{background:var(--navy-900)}
+.btn.ghost{background:#fff;color:var(--navy)}.btn.ghost:hover{background:var(--mist)}
+.btn.sm{padding:5px 10px;font-size:12.5px}
+.btn.danger{background:#fff;color:var(--bad);border-color:#E3B7B1}
+.btn:disabled{opacity:.5;cursor:default}
+.linkbtn{background:none;border:0;padding:0;color:var(--navy);font:600 13px var(--sans);cursor:pointer;text-decoration:underline}
+.field{display:flex;flex-direction:column;margin-top:12px;min-width:0}
+.field input,.field select,.field textarea{border:1px solid #D0D6DE;padding:9px 11px;font:15px var(--sans);background:#fff;color:var(--ink);width:100%}
+.field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--gold-bright);outline-offset:0;border-color:var(--gold)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row > .field{flex:1;min-width:140px}
+.st{font:600 11px var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;white-space:nowrap;display:inline-block}
+.st.ok{background:var(--ok-wash);color:var(--ok)}.st.wait{background:var(--wait-wash);color:var(--wait)}.st.held{background:var(--held-wash);color:var(--held)}.st.off{background:#EEF0F3;color:var(--muted)}.st.bad{background:var(--bad-wash);color:var(--bad)}
+.tablebox{overflow-x:auto;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font:600 11px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--hair);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+.route{font:600 13px var(--mono);white-space:nowrap}
+.empty{padding:18px;text-align:center;color:var(--muted)}
+.copy{display:flex;border:1px solid #D0D6DE;background:var(--mist);min-width:0}
+.copy code{flex:1;padding:9px 11px;font:13px var(--mono);overflow-x:auto;white-space:nowrap;min-width:0}
+.copy button{border:0;border-left:1px solid #D0D6DE;background:#fff;color:var(--navy);font:600 13px var(--sans);padding:0 14px;cursor:pointer}
+.notice{border-left:4px solid var(--gold);background:#FBF6EC;padding:10px 14px;font-size:14px;margin-top:12px}
+.notice.ok{border-left-color:var(--ok);background:var(--ok-wash)}.notice.bad{border-left-color:var(--bad);background:var(--bad-wash)}
+.secret{border:2px solid var(--ok);background:var(--ok-wash);padding:14px;margin-top:12px}
+.switch{display:flex;gap:12px;align-items:flex-start;padding:12px;background:var(--mist);border:1px solid var(--line);margin-top:14px;cursor:pointer}
+.switch input{appearance:none;width:40px;height:22px;border-radius:11px;background:#C9D0D9;position:relative;flex:none;margin:2px 0 0;cursor:pointer;transition:background .15s}
+.switch input::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.switch input:checked{background:var(--ok)}.switch input:checked::after{left:21px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{border:1px solid var(--line);background:#fff;padding:4px 11px;font:600 12.5px var(--sans);color:var(--navy);cursor:pointer}
+.chips button[aria-pressed="true"]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stat{background:#fff;border:1px solid var(--line);padding:12px 14px}.stat b{display:block;font:700 26px/1.1 var(--serif);color:var(--navy)}.stat span{font-size:12.5px;color:var(--muted)}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--navy-900);color:#fff;padding:10px 16px;font-size:14px;max-width:min(560px,calc(100% - 32px));z-index:50;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+details summary{cursor:pointer;font-weight:600;color:var(--navy)}
+pre{background:var(--mist);border:1px solid var(--line);padding:10px;font:12px var(--mono);overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:220px}
+.err{color:var(--bad);font-size:14px;margin-top:10px;min-height:1em}
+</style>
+</head>
+<body>
+<header class="bar"><a href="/"><b>INTERLINE</b></a><span class="sub" id="barSub">Bridge</span><span class="who" id="who"></span></header>
+<div id="root"><div class="wrap"><p class="muted">Loading…</p></div></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const when = (iso) => {
+  if (!iso) return "–";
+  const d = new Date(iso), s = (Date.now() - d) / 1000;
+  if (s < 60) return "just now"; if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`; if (s < 86400 * 14) return `${Math.round(s / 86400)} d ago`;
+  return d.toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" });
+};
+let toastT;
+function toast(msg, ms = 4200) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms); }
+async function api(path, body, method) {
+  const r = await fetch(path, { method: method || (body === undefined ? "GET" : "POST"), credentials: "same-origin",
+    headers: { "content-type": "application/json", "x-interline": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  let d = {}; try { d = await r.json(); } catch (e) { /* empty */ }
+  if (!r.ok) { const e = new Error(d.error || `Something went wrong (HTTP ${r.status}).`); e.status = r.status; throw e; }
+  return d;
+}
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); toast("Copied."); }
+  catch (e) { const r = document.createRange(); const el = btn?.previousElementSibling; if (el) { r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); } toast("Press Ctrl+C to copy."); }
+}
+const copyBox = (text, label = "Copy") => `<div class="copy"><code>${esc(text)}</code><button type="button" data-copy="${esc(text)}">${label}</button></div>`;
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-copy]"); if (b) copyText(b.dataset.copy, b); });
+const statusPill = (s) => `<span class="st ${{ waiting: "wait", claimed: "held", delivered: "ok" }[s] || "off"}">${esc(s)}</span>`;
+
+const S = { me: null };
+async function boot() {
+  const p = location.pathname;
+  const join = p.match(/^\/join\/([A-Za-z0-9_-]+)$/);
+  try { S.me = await api("/api/auth/me"); } catch (e) { S.me = { signed_in: false }; }
+  renderWho();
+  if (join) return joinPage(join[1]);
+  if (!S.me.signed_in) return signinPage(p === "/staff" ? "staff" : "member");
+  if (S.me.role === "staff") { if (p !== "/staff") history.replaceState(null, "", "/staff"); return staffPage(); }
+  if (p !== "/app" && !p.startsWith("/app/")) history.replaceState(null, "", "/app");
+  return memberPage();
+}
+function renderWho() {
+  const w = $("#who"), sub = $("#barSub");
+  if (!S.me?.signed_in) { w.innerHTML = `<a href="/" class="small">Public board</a>`; sub.textContent = "Bridge"; return; }
+  sub.textContent = S.me.role === "staff" ? "Bridge · Staff" : `Bridge · ${S.me.member.name}`;
+  w.innerHTML = `<span>${S.me.role === "staff" ? "Interline staff" : esc(S.me.account.name) + " · " + esc(S.me.member.code)}</span><button type="button" id="signout">Sign out</button>`;
+  $("#signout").onclick = async () => { await api("/api/auth/logout", {}); location.href = "/signin"; };
+}
+
+/* ---------------------------------------------------------------- sign in */
+function signinPage(mode) {
+  history.replaceState(null, "", mode === "staff" ? "/staff" : "/signin");
+  $("#root").innerHTML = `<div class="wrap narrow"><div class="card" style="margin-top:20px">
+    <h1 style="font-size:26px">${mode === "staff" ? "Interline staff" : "Sign in"}</h1>
+    <p class="muted" style="margin:6px 0 0">${mode === "staff" ? "Sign in with the Bridge admin key to manage member airlines and invites." : "For each member airline's interline contact. Got an invite link? Open it to make your account."}</p>
+    <form id="sf">
+      ${mode === "staff" ? `<div class="field"><label class="lbl" for="k">Admin key</label><input id="k" type="password" autocomplete="current-password" required></div>`
+        : `<div class="field"><label class="lbl" for="e">Email</label><input id="e" type="email" autocomplete="username" required></div>
+           <div class="field"><label class="lbl" for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>`}
+      <button class="btn" type="submit" style="margin-top:16px;width:100%">Sign in</button>
+      <div class="err" id="serr" role="alert"></div>
+    </form>
+    <p class="small muted" style="margin:6px 0 0">${mode === "staff" ? `Airline contact? <a href="/signin">Sign in here</a>.`
+      : `Forgot your password? Ask Interline staff for a new link: it lets you set a new one. · <a href="/staff">Staff sign-in</a>`}</p>
+  </div></div>`;
+  $("#sf").onsubmit = async (e) => {
+    e.preventDefault(); $("#serr").textContent = "";
+    try {
+      if (mode === "staff") await api("/api/auth/staff", { key: $("#k").value });
+      else await api("/api/auth/login", { email: $("#e").value, password: $("#pw").value });
+      location.href = mode === "staff" ? "/staff" : "/app";
+    } catch (err) { $("#serr").textContent = err.message; }
+  };
+}
+
+/* ---------------------------------------------------------------- invite */
+async function joinPage(tok) {
+  let inv;
+  try { inv = await api(`/api/join/${tok}`); }
+  catch (e) { $("#root").innerHTML = `<div class="wrap narrow"><div class="card" style="margin-top:20px"><h1 style="font-size:24px">This link doesn't work</h1><p class="muted">${esc(e.message)}</p><a class="btn ghost" href="/signin">Sign in</a></div></div>`; return; }
+  $("#root").innerHTML = `<div class="wrap narrow"><div class="card" style="margin-top:20px">
+    <span class="lbl" style="color:var(--gold-700)">You're invited</span>
+    <h1 style="font-size:26px">Set up ${esc(inv.member.name)} on the Interline Bridge</h1>
+    <p class="muted" style="margin:8px 0 0">You'll be ${esc(inv.member.name)}'s contact for interline freight: handing pieces over at gateways, picking them up, and connecting your VA system. Already have an account? Use the same email to set a new password.</p>
+    <form id="jf">
+      <div class="field"><label class="lbl" for="jn">Your name</label><input id="jn" value="${esc(inv.contact_name)}" autocomplete="name" required maxlength="60"></div>
+      <div class="field"><label class="lbl" for="je">Email (for signing in)</label><input id="je" type="email" autocomplete="email" required></div>
+      <div class="field"><label class="lbl" for="jp">Password (at least 10 characters)</label><input id="jp" type="password" autocomplete="new-password" minlength="10" required></div>
+      <button class="btn" type="submit" style="margin-top:16px;width:100%">Create my account</button>
+      <div class="err" id="jerr" role="alert"></div>
+    </form>
+    <p class="small muted" style="margin:4px 0 0">Your pilots don't need accounts: interline legs are flown with your own pilots and ACARS. This link works once and expires ${new Date(inv.expires).toLocaleDateString("en-US", { day: "numeric", month: "short" })}.</p>
+  </div></div>`;
+  $("#jf").onsubmit = async (e) => {
+    e.preventDefault(); $("#jerr").textContent = "";
+    try { await api(`/api/join/${tok}`, { name: $("#jn").value, email: $("#je").value, password: $("#jp").value }); location.href = "/app"; }
+    catch (err) { $("#jerr").textContent = err.message; }
+  };
+}
+
+/* ---------------------------------------------------------------- the airline's pages */
+const MTABS = [["freight", "Freight"], ["handover", "Hand over"], ["connection", "Connection"], ["team", "Team"], ["account", "Account"]];
+function memberPage() {
+  const t = location.pathname.split("/")[2];
+  S.tab = MTABS.some(([k]) => k === t) ? t : "freight";
+  $("#root").innerHTML = `<div class="head"><div class="wrap"><h1 style="font-size:28px">${esc(S.me.member.name)}</h1>
+    <div class="tabs" role="tablist">${MTABS.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === S.tab}">${l}</button>`).join("")}</div></div></div>
+    <div class="wrap" id="pane"></div>`;
+  document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { history.pushState(null, "", `/app/${b.dataset.tab}`); memberPage(); });
+  ({ freight: freightTab, handover: handoverTab, connection: connectionTab, team: teamTab, account: accountTab })[S.tab]();
+}
+window.addEventListener("popstate", () => S.me?.signed_in && S.me.role === "member" && memberPage());
+
+async function freightTab() {
+  const pane = $("#pane");
+  let d; try { d = await api(`/api/my/freight${S.gw ? `?gateway=${S.gw}` : ""}`); } catch (e) { pane.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const sentOpen = d.sent.filter((x) => x.status !== "delivered").length;
+  pane.innerHTML = `<div class="stack">
+    <div class="stats"><div class="stat"><b>${d.carrying.length}</b><span>Carrying now</span></div><div class="stat"><b>${d.waiting.length}</b><span>Waiting${S.gw ? ` at ${esc(S.gw)}` : " at gateways"}</span></div>
+      <div class="stat"><b>${sentOpen}</b><span>Handed over, on its way</span></div><div class="stat"><b>${d.sent.filter((x) => x.status === "delivered").length}</b><span>Handed over, delivered (30 d)</span></div></div>
+    <div class="card blue"><div class="row"><h2>Carrying</h2><span class="muted small" style="margin-left:auto">Claimed by ${esc(S.me.member.code)}, not delivered yet</span></div>
+      ${d.carrying.length ? `<div class="tablebox"><table><tr><th>Piece</th><th>From</th><th>Route</th><th>Weight</th><th>Flight</th><th></th></tr>
+        ${d.carrying.map((x) => `<tr><td><b>${esc(x.description)}</b>${x.shc.length ? " " + x.shc.map((c) => `<span class="st wait">${esc(c)}</span>`).join(" ") : ""}<div class="small muted">${esc(x.id)} · claimed ${when(x.claimed_at)}${x.note ? " · " + esc(x.note) : ""}</div></td>
+          <td>${esc(x.from_va)}</td><td class="route">${esc(x.gateway)} → ${esc(x.dest)}</td><td>${fmt(x.lb)} lb</td>
+          <td><input aria-label="Flight number" data-flight="${esc(x.id)}" value="${esc(x.carrier_flight)}" placeholder="e.g. ARC412" style="border:1px solid #D0D6DE;padding:6px 8px;width:110px;font:13px var(--sans)"></td>
+          <td style="white-space:nowrap"><button class="btn sm" data-deliver="${esc(x.id)}">Delivered</button> <button class="linkbtn" data-release="${esc(x.id)}">Give back</button></td></tr>`).join("")}</table></div>`
+        : `<div class="empty">Nothing claimed. Pick something up below.</div>`}</div>
+    <div class="card"><div class="row"><h2>Waiting at gateways</h2>
+      <div class="chips" style="margin-left:auto" role="group" aria-label="Gateway"><button aria-pressed="${!S.gw}" data-gw="">All</button>${d.gateways.map((g) => `<button aria-pressed="${S.gw === g.gateway}" data-gw="${esc(g.gateway)}">${esc(g.gateway)} · ${g.n}</button>`).join("")}</div></div>
+      ${d.waiting.length ? `<div class="tablebox"><table><tr><th>Piece</th><th>Handed over by</th><th>Route</th><th>Weight</th><th>Waiting</th><th></th></tr>
+        ${d.waiting.map((x) => `<tr><td><b>${esc(x.description)}</b>${x.shc.length ? " " + x.shc.map((c) => `<span class="st wait">${esc(c)}</span>`).join(" ") : ""}<div class="small muted">${x.arrived_flight ? "Arrived on " + esc(x.arrived_flight) : esc(x.id)}${x.note ? " · " + esc(x.note) : ""}</div></td>
+          <td>${esc(x.from_va)}</td><td class="route">${esc(x.gateway)} → ${esc(x.dest)}${x.dest_name ? `<div class="small muted" style="font-family:var(--sans);font-weight:400">${esc(x.dest_name)}</div>` : ""}</td><td>${fmt(x.lb)} lb${x.pcs > 1 ? ` · ${x.pcs} pcs` : ""}</td><td>${when(x.handed_at)}</td>
+          <td><button class="btn sm" data-claim="${esc(x.id)}">Claim</button></td></tr>`).join("")}</table></div>`
+        : `<div class="empty">Nothing waiting${S.gw ? ` at ${esc(S.gw)}` : ""} right now.</div>`}</div>
+    <div class="card navy"><div class="row"><h2>Handed over by ${esc(S.me.member.code)}</h2><button class="btn ghost sm" style="margin-left:auto" data-go="handover">Hand something over</button></div>
+      ${d.sent.length ? `<div class="tablebox"><table><tr><th>Piece</th><th>Route</th><th>Status</th><th>Carried by</th><th>Updated</th></tr>
+        ${d.sent.map((x) => `<tr><td><b>${esc(x.description)}</b><div class="small muted">${esc(x.ref)}</div></td><td class="route">${esc(x.gateway)} → ${esc(x.dest)}</td><td>${statusPill(x.status)}</td>
+          <td>${esc(x.carrier_va || "–")}${x.carrier_flight ? ` · ${esc(x.carrier_flight)}` : ""}</td><td>${when(x.updated)}</td></tr>`).join("")}</table></div>`
+        : `<div class="empty">Nothing handed over in the last 30 days.</div>`}</div></div>`;
+  pane.querySelectorAll("[data-gw]").forEach((b) => b.onclick = () => { S.gw = b.dataset.gw; freightTab(); });
+  pane.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => { history.pushState(null, "", `/app/${b.dataset.go}`); memberPage(); });
+  const act = async (id, what, body, msg) => { try { await api(`/api/my/shipments/${encodeURIComponent(id)}/${what}`, body || {}); toast(msg); freightTab(); } catch (e) { toast(e.message, 7000); } };
+  pane.querySelectorAll("[data-claim]").forEach((b) => b.onclick = () => act(b.dataset.claim, "claim", {}, "Claimed. It's under Carrying now."));
+  pane.querySelectorAll("[data-release]").forEach((b) => b.onclick = () => act(b.dataset.release, "release", {}, "Given back. It's waiting again for anyone."));
+  pane.querySelectorAll("[data-deliver]").forEach((b) => b.onclick = () => act(b.dataset.deliver, "deliver", { flight: pane.querySelector(`[data-flight="${CSS.escape(b.dataset.deliver)}"]`)?.value || "" }, "Delivered. The airline that sent it sees it now."));
+}
+
+function handoverTab() {
+  $("#pane").innerHTML = `<div class="grid2"><div class="card"><h2>Hand freight over at a gateway</h2>
+    <p class="muted small" style="margin:6px 0 0">Your flight brought freight to a gateway, and another member flies it on. It shows under Waiting for every other member until one claims it.</p>
+    <form id="hf">
+      <div class="row"><div class="field"><label class="lbl" for="hg">Gateway (where it is now)</label><input id="hg" placeholder="PANC" maxlength="4" required style="text-transform:uppercase"></div>
+        <div class="field"><label class="lbl" for="hd">Final destination</label><input id="hd" placeholder="PAMC" maxlength="4" required style="text-transform:uppercase"></div></div>
+      <div class="field"><label class="lbl" for="hdn">Destination name (optional)</label><input id="hdn" placeholder="McGrath" maxlength="60"></div>
+      <div class="field"><label class="lbl" for="hx">What it is</label><input id="hx" placeholder="Clinic vaccines, insulated shipper" maxlength="120" required></div>
+      <div class="row"><div class="field"><label class="lbl" for="hl">Weight (lb)</label><input id="hl" type="number" min="0" max="200000" required></div>
+        <div class="field"><label class="lbl" for="hp">Pieces</label><input id="hp" type="number" min="1" max="999" value="1"></div>
+        <div class="field"><label class="lbl" for="hfl">Arrived on flight</label><input id="hfl" placeholder="ARC412" maxlength="20"></div></div>
+      <div class="field"><label class="lbl" for="hs">Special handling codes (optional)</label><input id="hs" placeholder="COL, PIL" maxlength="40"></div>
+      <div class="field"><label class="lbl" for="hn">Note for the next carrier (optional)</label><input id="hn" placeholder="Must stay 2–8 °C" maxlength="200"></div>
+      <button class="btn" type="submit" style="margin-top:16px">Hand it over</button><div class="err" id="herr" role="alert"></div>
+    </form></div>
+    <div class="card navy"><h2>How a handover works</h2><ol style="margin:10px 0 0;padding-left:20px;line-height:1.7">
+      <li>Your pilot lands at a gateway with freight that's going further.</li><li>You hand it over here (or your system does, with the API key).</li>
+      <li>Another member claims it, flies it with their own pilots and ACARS, and marks it delivered.</li><li>You see it delivered under Freight › Handed over.</li></ol>
+      <p class="muted small" style="margin:12px 0 0">Your reference is made for you. Using the API? Send your own ref and resending the same piece won't make a duplicate.</p></div></div>`;
+  $("#hf").onsubmit = async (e) => {
+    e.preventDefault(); $("#herr").textContent = "";
+    const v = (id) => $(id).value.trim();
+    const piece = { ref: `${S.me.member.code}${Date.now().toString(36).toUpperCase()}`, gateway: v("#hg"), dest: v("#hd"), dest_name: v("#hdn"), description: v("#hx"),
+      lb: Number(v("#hl")), pcs: Number(v("#hp")) || 1, arrived_flight: v("#hfl"), note: v("#hn"), shc: v("#hs").split(/[\s,]+/).filter(Boolean) };
+    try {
+      const r = await api("/api/my/handover", { shipments: [piece] });
+      if (r.rejected?.length) throw new Error(r.rejected[0].error);
+      toast("Handed over. Other members can see it now."); $("#hf").reset();
+    } catch (err) { $("#herr").textContent = err.message; }
+  };
+}
+
+async function connectionTab() {
+  const pane = $("#pane");
+  let c; try { c = await api("/api/my/connection"); } catch (e) { pane.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  pane.innerHTML = `<p class="muted" style="margin:0 0 14px">Pick how ${esc(S.me.member.name)} talks to the Bridge. You can use more than one, and the Freight tab always works by hand.</p>
+  <div class="grid2">
+    <div class="card"><div class="row"><h2>API key</h2><span class="st off" style="margin-left:auto">For VAs with their own code</span></div>
+      <p class="muted small" style="margin:8px 0 0">For a developer wiring your site or ACARS straight to the Bridge: hand freight over, list what's waiting, claim and deliver. Send it as <code>Authorization: Bearer &lt;key&gt;</code>.</p>
+      <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:12px 0 0;font-size:14px"><dt class="muted">Made</dt><dd style="margin:0" id="keyMade">${c.key_set_at ? when(c.key_set_at) : "Not yet"}</dd><dt class="muted">Last used</dt><dd style="margin:0">${c.last_api_at ? when(c.last_api_at) : "Never"}</dd></dl>
+      <div id="keyOut"></div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="newKey">${c.key_set_at ? "Replace key" : "Create my API key"}</button><a class="btn ghost" href="/api-guide.html" target="_blank" rel="noopener">API guide</a></div>
+      <p class="small muted" style="margin:10px 0 0">The key is shown once. Replacing it stops the old one at once. Never post it in a public channel.</p></div>
+    <div class="card blue"><div class="row"><h2>Webhook address</h2><span class="st held" style="margin-left:auto">Nexus · Discord alert modules</span></div>
+      <p class="muted small" style="margin:8px 0 12px">For VA systems that post Discord alerts. Paste this where it asks for a Discord webhook URL, on the <b>landed</b> event (Nexus: Discord alerts › ACARS Landed › Webhook Override), then send a test.</p>
+      ${c.hook_url ? copyBox(c.hook_url) : c.hook_hidden ? `<div class="notice">An address was made for you before this page existed. Make a new one to see it here, and paste the new one into your system.</div>` : `<div class="notice">No address yet.</div>`}
+      <div class="row" style="margin-top:10px"><button class="btn ${c.hook_url ? "ghost sm" : ""}" id="newHook">${c.hook_url || c.hook_hidden ? "Make a new address" : "Get my address"}</button>${c.hook_url ? `<span class="small muted">A new address stops the old one.</span>` : ""}</div>
+      <span class="lbl" style="margin-top:16px">Last messages, as the Bridge read them</span>
+      ${c.hook_events.length ? `<div class="tablebox"><table><tr><th>When</th><th>Read as</th><th>Result</th></tr>${c.hook_events.map((e) => `<tr><td style="white-space:nowrap">${when(e.at)}</td>
+        <td><span class="st ${e.kind === "landed" || e.kind === "filed" ? "ok" : "off"}">${esc(e.kind === "other" ? "not a flight" : e.kind)}</span> ${esc(e.flight)} ${e.dep || e.arr ? `<span class="route">${esc(e.dep || "?")} → ${esc(e.arr || "?")}</span>` : ""}</td>
+        <td class="small">${e.delivered.length ? `<span class="st ok">Delivered ${e.delivered.length}</span>` : e.matches.length ? `Matches ${e.matches.map(esc).join(", ")}` : "No claimed freight for it"}</td></tr>`).join("")}</table></div>`
+        : `<div class="empty small">Nothing received yet. Send a test from your system, then reload this page.</div>`}
+      <label class="switch"><input type="checkbox" id="auto" ${c.hook_auto ? "checked" : ""}><span><b>Deliver automatically</b><br><span class="small muted">When a landing matches freight you've claimed (same gateway and destination), mark it delivered without clicking. Turn it on once real landings read right above.</span></span></label></div>
+  </div>
+  <div class="card navy" style="margin-top:16px"><div class="row"><div style="flex:1;min-width:240px"><h2 style="font-size:18px">No system to connect? Nothing to set up.</h2><div class="muted small">Use the Freight tab: claim pieces at a gateway, fly them with your own pilots and ACARS, press Delivered.</div></div><button class="btn" id="goFreight">Open the Freight tab</button></div></div>`;
+  $("#goFreight").onclick = () => { history.pushState(null, "", "/app/freight"); memberPage(); };
+  $("#newKey").onclick = async () => {
+    try { const r = await api("/api/my/key", {}); $("#keyOut").innerHTML = `<div class="secret"><b>Your new API key</b> <span class="small">· copy it now, it isn't shown again</span><div style="margin-top:8px">${copyBox(r.key)}</div></div>`; $("#newKey").textContent = "Replace key"; $("#keyMade").textContent = "just now"; }
+    catch (e) { toast(e.message, 7000); }
+  };
+  $("#newHook").onclick = async () => { try { await api("/api/my/hook", { new: true }); toast("New webhook address made. Paste it into your system."); connectionTab(); } catch (e) { toast(e.message, 7000); } };
+  $("#auto").onchange = async (e) => { try { await api("/api/my/hook", { auto: e.target.checked }); toast(e.target.checked ? "Automatic delivery is on." : "Automatic delivery is off."); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; } };
+}
+
+async function teamTab() {
+  const pane = $("#pane");
+  let t; try { t = await api("/api/my/team"); } catch (e) { pane.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  pane.innerHTML = `<div class="grid2"><div class="card"><h2>Who runs interline for ${esc(S.me.member.code)}</h2>
+    <div class="tablebox"><table><tr><th>Name</th><th>Email</th><th>Last sign-in</th><th></th></tr>${t.people.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.you ? ` <span class="st held">You</span>` : ""}</td><td>${esc(p.email)}</td><td>${when(p.last_login)}</td>
+      <td>${p.you ? "" : `<button class="linkbtn" data-rm="${p.id}">Remove</button>`}</td></tr>`).join("")}</table></div>
+    ${t.pending.length ? `<span class="lbl" style="margin-top:14px">Invites not used yet</span><div class="tablebox"><table>${t.pending.map((i) => `<tr><td>${esc(i.contact_name || "Unnamed")}</td><td class="small muted">expires ${new Date(i.expires).toLocaleDateString("en-US", { day: "numeric", month: "short" })}</td><td><button class="linkbtn" data-revoke="${i.id}">Withdraw</button></td></tr>`).join("")}</table></div>` : ""}</div>
+    <div class="card navy"><h2>Invite a teammate</h2><p class="muted small" style="margin:6px 0 0">Another staff member at your VA who should be able to hand over, claim and deliver freight. Only people, never pilots: your pilots fly with your own systems.</p>
+      <form id="tf"><div class="field"><label class="lbl" for="tn">Their name</label><input id="tn" maxlength="60" required></div><button class="btn" type="submit" style="margin-top:14px">Create invite link</button></form><div id="tout"></div></div></div>`;
+  $("#tf").onsubmit = async (e) => {
+    e.preventDefault();
+    try { const r = await api("/api/my/team/invite", { name: $("#tn").value }); $("#tout").innerHTML = `<div class="secret"><b>Invite link</b> <span class="small">· send it privately; it works once, for ${r.expires_days} days</span><div style="margin-top:8px">${copyBox(r.link)}</div></div>`; }
+    catch (err) { toast(err.message, 7000); }
+  };
+  pane.querySelectorAll("[data-rm]").forEach((b) => b.onclick = async () => { b.textContent = "Removing…"; try { await api("/api/my/team/remove", { id: Number(b.dataset.rm) }); toast("Removed."); teamTab(); } catch (e) { toast(e.message); } });
+  pane.querySelectorAll("[data-revoke]").forEach((b) => b.onclick = async () => { try { await api("/api/my/team/revoke", { id: Number(b.dataset.revoke) }); teamTab(); } catch (e) { toast(e.message); } });
+}
+
+function accountTab() {
+  $("#pane").innerHTML = `<div class="grid2"><div class="card"><h2>Your account</h2>
+    <dl style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:12px 0 0"><dt class="muted">Name</dt><dd style="margin:0">${esc(S.me.account.name)}</dd><dt class="muted">Email</dt><dd style="margin:0">${esc(S.me.account.email)}</dd>
+      <dt class="muted">Airline</dt><dd style="margin:0">${esc(S.me.member.name)} (${esc(S.me.member.code)})</dd></dl></div>
+    <div class="card navy"><h2>Change password</h2><form id="pf">
+      <div class="field"><label class="lbl" for="pc">Current password</label><input id="pc" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label class="lbl" for="pn">New password (at least 10 characters)</label><input id="pn" type="password" autocomplete="new-password" minlength="10" required></div>
+      <button class="btn" type="submit" style="margin-top:14px">Change password</button><div class="err" id="perr" role="alert"></div></form></div></div>`;
+  $("#pf").onsubmit = async (e) => {
+    e.preventDefault(); $("#perr").textContent = "";
+    try { await api("/api/my/password", { current: $("#pc").value, password: $("#pn").value }); toast("Password changed."); $("#pf").reset(); }
+    catch (err) { $("#perr").textContent = err.message; }
+  };
+}
+
+/* ---------------------------------------------------------------- staff */
+async function staffPage() {
+  $("#root").innerHTML = `<div class="wrap"><div class="grid-staff"><div class="stack" id="members"><p class="muted">Loading members…</p></div>
+    <div class="stack"><div class="card"><h2>Invite an airline</h2>
+      <p class="muted small" style="margin:6px 0 0">A new code adds the airline. An existing code adds another contact, or lets a contact who lost their password set a new one.</p>
+      <form id="inf"><div class="row"><div class="field" style="max-width:110px"><label class="lbl" for="ic">Code</label><input id="ic" maxlength="6" required style="text-transform:uppercase" placeholder="FAX"></div>
+        <div class="field"><label class="lbl" for="iname">Airline name (new airlines)</label><input id="iname" maxlength="80" placeholder="Florida Air Express"></div></div>
+        <div class="field"><label class="lbl" for="isite">Website (new airlines)</label><input id="isite" maxlength="120" placeholder="https://"></div>
+        <div class="field"><label class="lbl" for="iperson">Contact's name</label><input id="iperson" maxlength="60" placeholder="Their ops lead"></div>
+        <button class="btn" type="submit" style="margin-top:14px">Create invite link</button><div class="err" id="ierr" role="alert"></div></form><div id="iout"></div></div>
+      <div class="card navy"><h2>Webhook messages</h2><p class="muted small" style="margin:6px 0 0">What members' systems sent to their webhook address, and how the Bridge read it. Useful when a new system is being tested.</p>
+        <div class="row" style="margin-top:10px"><select id="hcode" style="border:1px solid #D0D6DE;padding:7px 9px;font:14px var(--sans)"><option value="">All members</option></select><button class="btn ghost sm" id="hload">Show</button></div><div id="hout"></div></div></div></div></div>`;
+  $("#inf").onsubmit = async (e) => {
+    e.preventDefault(); $("#ierr").textContent = "";
+    try {
+      const r = await api("/api/staff/invite", { code: $("#ic").value.trim(), name: $("#iname").value.trim(), site: $("#isite").value.trim(), contact_name: $("#iperson").value.trim() });
+      $("#iout").innerHTML = `<div class="secret"><b>Invite link for ${esc(r.code)}</b> <span class="small">· send it privately (Discord DM); works once, for ${r.expires_days} days</span><div style="margin-top:8px">${copyBox(r.link)}</div>
+        <p class="small" style="margin:8px 0 0">The contact sets their own password and gets ${esc(r.code)}'s API key and webhook address on their Connection page. You never handle a key.</p></div>`;
+      $("#inf").reset(); loadMembers();
+    } catch (err) { $("#ierr").textContent = err.message; }
+  };
+  $("#hload").onclick = loadHooks;
+  loadMembers();
+}
+async function loadMembers() {
+  const box = $("#members");
+  let d; try { d = await api("/api/staff/members"); } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  S.staffMembers = d.members;
+  const sel = $("#hcode"); if (sel && sel.options.length === 1) d.members.forEach((m) => sel.insertAdjacentHTML("beforeend", `<option value="${esc(m.code)}">${esc(m.code)} · ${esc(m.name)}</option>`));
+  const connected = d.members.filter((m) => m.active && (m.connection.api || m.connection.hook || m.people.length)).length;
+  const conn = (m) => !m.active ? `<span class="st bad">Switched off</span>` : [m.connection.api ? `<span class="st ok">API key</span>` : "", m.connection.hook ? `<span class="st ${m.connection.last_hook ? "ok" : "held"}">Webhook${m.connection.hook_auto ? " · auto" : m.connection.last_hook ? "" : " · no messages yet"}</span>` : ""].filter(Boolean).join(" ") || (m.people.length ? `<span class="st ok">Manual board</span>` : m.pending.length ? `<span class="st wait">Invite pending</span>` : `<span class="st off">Not set up</span>`);
+  box.innerHTML = `<div class="card navy"><div class="row"><h2 style="font-size:22px">Member airlines</h2><span class="muted small" style="margin-left:auto">${d.members.length} members · ${connected} set up</span></div>
+    <div class="tablebox"><table><tr><th>Airline</th><th>Contacts</th><th>Connection</th><th>Freight</th><th>Last activity</th><th></th></tr>
+    ${d.members.map((m) => `<tr><td><b>${esc(m.code)}</b> ${esc(m.name)}</td>
+      <td class="small">${m.people.length ? m.people.map((p) => esc(p.name)).join(", ") : m.pending.length ? `<span class="muted">invite sent ${when(m.pending[0].created)}</span>` : `<span class="muted">none</span>`}</td>
+      <td>${conn(m)}</td><td class="small">${m.counts.handed} handed · ${m.counts.delivered} delivered${m.counts.carrying ? ` · ${m.counts.carrying} carrying` : ""}</td>
+      <td class="small">${m.activity ? `${esc(m.activity.kind)} ${when(m.activity.at)}` : "–"}</td><td><button class="linkbtn" data-manage="${esc(m.code)}">Manage</button></td></tr>
+      <tr data-panel="${esc(m.code)}" hidden><td colspan="6" style="background:var(--mist)"></td></tr>`).join("")}</table></div>
+    <p class="small muted" style="margin:10px 0 0">Keys and passwords are never shown to staff; only each airline's contacts see their key and webhook address.</p></div>`;
+  box.querySelectorAll("[data-manage]").forEach((b) => b.onclick = () => manage(b.dataset.manage));
+}
+function manage(code) {
+  const m = S.staffMembers.find((x) => x.code === code), row = $(`[data-panel="${CSS.escape(code)}"]`);
+  if (!row.hidden) { row.hidden = true; return; }
+  row.hidden = false;
+  row.firstElementChild.innerHTML = `<div class="grid2" style="padding:6px 0">
+    <div><span class="lbl">Contacts</span>${m.people.length ? m.people.map((p) => `<div class="row" style="justify-content:space-between;padding:4px 0"><span><b>${esc(p.name)}</b> <span class="small muted">${esc(p.email)} · last sign-in ${when(p.last_login)}</span></span><button class="linkbtn" data-off="${p.id}">Remove</button></div>`).join("") : `<div class="small muted">None yet.</div>`}
+      ${m.pending.map((i) => `<div class="row" style="justify-content:space-between;padding:4px 0"><span class="small">Invite for ${esc(i.contact_name || "someone")} · expires ${new Date(i.expires).toLocaleDateString("en-US", { day: "numeric", month: "short" })}</span><button class="linkbtn" data-revoke="${i.id}">Withdraw</button></div>`).join("")}
+      <button class="btn ghost sm" style="margin-top:8px" data-invite>New invite link for ${esc(code)}</button><div data-iout></div></div>
+    <div><span class="lbl">Switches</span>
+      <label class="switch" style="margin-top:4px"><input type="checkbox" data-sw="active" ${m.active ? "checked" : ""}><span><b>Member active</b><br><span class="small muted">Off locks out its contacts, key and webhook at once.</span></span></label>
+      <label class="switch"><input type="checkbox" data-sw="auto" ${m.connection.hook_auto ? "checked" : ""}><span><b>Webhook delivers automatically</b><br><span class="small muted">The airline can switch this itself on its Connection page.</span></span></label>
+      <div class="small muted" style="margin-top:8px">API key ${m.connection.last_api_at ? "last used " + when(m.connection.last_api_at) : "not used yet"} · webhook ${m.connection.last_hook ? "last message " + when(m.connection.last_hook.at) : m.connection.hook ? "no messages yet" : "not made"}</div></div></div>`;
+  const el = row.firstElementChild;
+  el.querySelectorAll("[data-sw]").forEach((i) => i.onchange = async () => { try { await api("/api/staff/member", { code, [i.dataset.sw]: i.checked }); toast("Saved."); loadMembers(); } catch (e) { toast(e.message); i.checked = !i.checked; } });
+  el.querySelectorAll("[data-off]").forEach((b) => b.onclick = async () => { try { await api("/api/staff/person", { code, id: Number(b.dataset.off), active: false }); toast("Contact removed and signed out."); loadMembers(); } catch (e) { toast(e.message); } });
+  el.querySelectorAll("[data-revoke]").forEach((b) => b.onclick = async () => { try { await api("/api/staff/invite/revoke", { id: Number(b.dataset.revoke) }); toast("Invite withdrawn."); loadMembers(); } catch (e) { toast(e.message); } });
+  el.querySelector("[data-invite]").onclick = async () => {
+    try { const r = await api("/api/staff/invite", { code }); el.querySelector("[data-iout]").innerHTML = `<div class="secret">${copyBox(r.link)}<p class="small" style="margin:6px 0 0">Works once, for ${r.expires_days} days. An existing contact can use it to set a new password.</p></div>`; }
+    catch (e) { toast(e.message); }
+  };
+}
+async function loadHooks() {
+  const code = $("#hcode").value, out = $("#hout");
+  try {
+    const d = await api(`/api/staff/hooks${code ? `?code=${encodeURIComponent(code)}` : ""}`);
+    out.innerHTML = d.events.length ? d.events.map((e) => `<details style="margin-top:10px"><summary>${esc(e.va)} · ${when(e.at)} · ${esc(e.kind)} ${esc(e.flight)} ${esc(e.dep)}${e.arr ? " → " + esc(e.arr) : ""}</summary><pre>${esc(e.raw)}</pre></details>`).join("")
+      : `<div class="empty small">No webhook messages yet.</div>`;
+  } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+boot();
+</script>
+</body>
+</html>
