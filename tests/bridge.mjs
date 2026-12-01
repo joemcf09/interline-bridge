@@ -138,7 +138,7 @@ const hk = await call('POST', '/api/admin/members/hook', { code: 'ARC' }, ADMIN)
 assert.equal(hk.status, 201); assert.match(hk.data.url, /^https:\/\/bridge\.test\/api\/webhooks\/ARC\/[A-Za-z0-9_-]{16,64}$/);
 assert.equal(hk.data.auto, false, 'automatic delivery starts off');
 assert.equal((await call('POST', '/api/admin/members/hook', { code: 'ARC' }, ADMIN)).data.url, undefined, 'the address is shown once');
-assert.ok(!JSON.stringify(db.prepare('SELECT * FROM members').all()).includes(hk.data.url.split('/').pop()), 'hook tokens are stored hashed');
+assert.equal(db.prepare("SELECT hook_token FROM members WHERE code='ARC'").get().hook_token, hk.data.url.split('/').pop(), 'the address is kept so the airline can see it');
 const hookPath = new URL(hk.data.url).pathname;
 const hookPost = (msg, q = '') => call('POST', hookPath + q, msg);
 
@@ -190,5 +190,121 @@ assert.equal((await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).
 const hk2 = await call('POST', '/api/admin/members/hook', { code: 'ARC', new: true }, ADMIN);
 assert.equal((await hookPost({ content: 'x' })).status, 404, 'the old address stops working');
 assert.equal((await call('POST', new URL(hk2.data.url).pathname, { content: 'x' })).status, 204);
+
+// ------------------------------------------------ accounts: staff invite an airline, its contact signs up and runs it
+const jar = {};
+async function web(method, path, body, who = 'x') {
+  const headers = { 'content-type': 'application/json', 'x-interline': '1', 'cf-connecting-ip': '10.0.0.' + (who.length) };
+  if (jar[who]) headers.cookie = jar[who];
+  const r = await worker.fetch(new Request('https://bridge.test' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+  const set = r.headers.get('set-cookie'); if (set) jar[who] = set.split(';')[0];
+  const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data };
+}
+assert.equal((await web('GET', '/api/auth/me')).data.signed_in, false);
+assert.equal((await web('GET', '/api/staff/members')).status, 401, 'staff pages need a sign-in');
+assert.equal((await web('POST', '/api/auth/staff', { key: 'nope' }, 'staff')).status, 403);
+assert.equal((await web('POST', '/api/auth/staff', { key: 'bridge-staff-key-123' }, 'staff')).status, 200);
+assert.equal((await web('GET', '/api/auth/me', undefined, 'staff')).data.role, 'staff');
+const noHeader = await worker.fetch(new Request('https://bridge.test/api/staff/invite', { method: 'POST', headers: { cookie: jar.staff, 'content-type': 'application/json' }, body: '{}' }), env);
+assert.equal(noHeader.status, 403, 'a cross-site form post (no X-Interline header) is refused');
+
+// a brand-new airline: Pacific Northwest Cargo
+let inv = await web('POST', '/api/staff/invite', { code: 'pnw', name: 'Pacific Northwest Cargo', site: 'https://pnwcargo.com', contact_name: 'Eddie' }, 'staff');
+assert.equal(inv.status, 200); assert.equal(inv.data.new_member, true); assert.match(inv.data.link, /^https:\/\/bridge\.test\/join\/[A-Za-z0-9_-]+$/);
+const joinTok = inv.data.link.split('/').pop();
+let page = await web('GET', '/api/join/' + joinTok, undefined, 'eddie');
+assert.equal(page.data.member.name, 'Pacific Northwest Cargo'); assert.equal(page.data.contact_name, 'Eddie');
+assert.equal((await web('POST', '/api/join/' + joinTok, { name: 'Eddie', email: 'bad', password: 'longenough1' }, 'eddie')).status, 400);
+assert.equal((await web('POST', '/api/join/' + joinTok, { name: 'Eddie', email: 'eddie@pnw.test', password: 'short' }, 'eddie')).status, 400);
+let j = await web('POST', '/api/join/' + joinTok, { name: 'Eddie', email: 'Eddie@PNW.test', password: 'moose-and-freight' }, 'eddie');
+assert.equal(j.status, 200, JSON.stringify(j.data));
+assert.equal((await web('GET', '/api/join/' + joinTok, undefined, 'other')).status, 404, 'an invite link works once');
+let me = (await web('GET', '/api/auth/me', undefined, 'eddie')).data;
+assert.equal(me.member.code, 'PNW'); assert.equal(me.account.email, 'eddie@pnw.test');
+assert.ok(!JSON.stringify(db.prepare('SELECT * FROM accounts').all()).includes('moose-and-freight'), 'passwords are stored hashed');
+assert.equal((await web('GET', '/api/staff/members', undefined, 'eddie')).status, 403, 'an airline contact is not staff');
+
+// sign out, sign back in, wrong password
+await web('POST', '/api/auth/logout', {}, 'eddie');
+assert.equal((await web('GET', '/api/auth/me', undefined, 'eddie')).data.signed_in, false);
+assert.equal((await web('POST', '/api/auth/login', { email: 'eddie@pnw.test', password: 'wrong-password' }, 'eddie')).status, 403);
+assert.equal((await web('POST', '/api/auth/login', { email: 'EDDIE@pnw.test', password: 'moose-and-freight' }, 'eddie')).status, 200);
+
+// connection: make a key (shown once) and use it on the API
+let key = await web('POST', '/api/my/key', {}, 'eddie');
+assert.match(key.data.key, /^ib_pnw_/);
+const PNW = as(key.data.key);
+assert.equal((await PNW.get('/api/v1/me')).data.member.code, 'PNW');
+let conn = (await web('GET', '/api/my/connection', undefined, 'eddie')).data;
+assert.ok(conn.key_set_at && conn.last_api_at, 'the page shows when the key was made and last used');
+assert.equal(conn.hook_url, '');
+let hookR = await web('POST', '/api/my/hook', { new: true }, 'eddie');
+assert.match(hookR.data.hook_url, /\/api\/webhooks\/PNW\//);
+conn = (await web('GET', '/api/my/connection', undefined, 'eddie')).data;
+assert.equal(conn.hook_url, hookR.data.hook_url, 'the address stays visible to the airline');
+assert.equal((await call('POST', new URL(conn.hook_url).pathname, { content: 'Send Event Test' })).status, 204);
+conn = (await web('GET', '/api/my/connection', undefined, 'eddie')).data;
+assert.equal(conn.hook_events.length, 1);
+assert.equal((await web('POST', '/api/my/hook', { auto: true }, 'eddie')).data.hook_auto, true);
+
+// freight by hand: PNW hands a piece over, PAC... no: ARC claims and PNW sees it; PNW claims PAC's piece at PANC
+let ho = await web('POST', '/api/my/handover', { shipments: [{ ref: 'PNW-1', gateway: 'PANC', dest: 'PAOT', description: 'Generator spares', lb: 410, arrived_flight: 'PNW227' }] }, 'eddie');
+assert.deepEqual(ho.data.accepted, ['PNW-PNW-1']);
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'PNW-T1', gateway: 'PANC', dest: 'PASW', description: 'Lab kits', lb: 180 }] });
+let fr = (await web('GET', '/api/my/freight?gateway=PANC', undefined, 'eddie')).data;
+assert.ok(fr.waiting.some((x) => x.id === 'PAC-PNW-T1') && !fr.waiting.some((x) => x.id === 'PNW-PNW-1'), 'waiting shows others\' freight, not your own');
+assert.ok(fr.sent.some((x) => x.id === 'PNW-PNW-1'), 'your own handovers are under Sent');
+assert.ok(fr.gateways.some((g) => g.gateway === 'PANC'));
+assert.equal((await web('POST', '/api/my/shipments/PAC-PNW-T1/claim', { pilot: 'PNW0001' }, 'eddie')).status, 200);
+fr = (await web('GET', '/api/my/freight', undefined, 'eddie')).data;
+assert.ok(fr.carrying.some((x) => x.id === 'PAC-PNW-T1'));
+const dd = await web('POST', '/api/my/shipments/PAC-PNW-T1/deliver', { flight: 'PNW300' }, 'eddie');
+assert.equal(dd.data.shipment.status, 'delivered'); assert.equal(dd.data.shipment.carrier_flight, 'PNW300');
+
+// team: invite a teammate, remove them; can't remove yourself
+let ti = await web('POST', '/api/my/team/invite', { name: 'Russ' }, 'eddie');
+await web('POST', '/api/join/' + ti.data.link.split('/').pop(), { name: 'Russ', email: 'russ@pnw.test', password: 'second-contact' }, 'russ');
+let team = (await web('GET', '/api/my/team', undefined, 'eddie')).data;
+assert.equal(team.people.length, 2); assert.ok(team.people.find((p) => p.you).email === 'eddie@pnw.test');
+const russ = team.people.find((p) => !p.you);
+assert.equal((await web('POST', '/api/my/team/remove', { id: team.people.find((p) => p.you).id }, 'eddie')).status, 409);
+assert.equal((await web('POST', '/api/my/team/remove', { id: russ.id }, 'eddie')).status, 200);
+assert.equal((await web('GET', '/api/auth/me', undefined, 'russ')).data.signed_in, false, 'a removed teammate is signed out');
+
+// a contact for an existing member (ARC) and a password reset by a new invite
+inv = await web('POST', '/api/staff/invite', { code: 'ARC', contact_name: 'Eddie' }, 'staff');
+assert.equal(inv.data.new_member, false);
+assert.equal((await web('POST', '/api/join/' + inv.data.link.split('/').pop(), { name: 'Eddie', email: 'eddie@pnw.test', password: 'whatever-long' }, 'x2')).status, 409,
+  'one email belongs to one airline');
+await web('POST', '/api/join/' + inv.data.link.split('/').pop(), { name: 'Eddie A', email: 'eddie@arc.test', password: 'arctic-air-one' }, 'arc');
+const reset = await web('POST', '/api/staff/invite', { code: 'ARC' }, 'staff');
+await web('POST', '/api/join/' + reset.data.link.split('/').pop(), { name: 'Eddie A', email: 'eddie@arc.test', password: 'arctic-air-two' }, 'arc2');
+assert.equal((await web('GET', '/api/auth/me', undefined, 'arc')).data.signed_in, false, 'a reset signs out the old sessions');
+assert.equal((await web('POST', '/api/auth/login', { email: 'eddie@arc.test', password: 'arctic-air-two' }, 'arc3')).status, 200);
+conn = (await web('GET', '/api/my/connection', undefined, 'arc3')).data;
+assert.equal(conn.hook_url.split('/').pop(), hk2.data.url.split('/').pop(), 'an address made by staff earlier shows on the airline page');
+
+// staff overview, switches
+let sm = (await web('GET', '/api/staff/members', undefined, 'staff')).data.members;
+const pnwRow = sm.find((m) => m.code === 'PNW');
+assert.equal(pnwRow.people.length, 1); assert.ok(pnwRow.connection.api && pnwRow.connection.hook && pnwRow.connection.hook_auto);
+assert.equal(pnwRow.counts.delivered, 1); assert.equal(pnwRow.counts.handed, 1);
+assert.ok(!JSON.stringify(sm).includes('pass_hash') && !JSON.stringify(sm).includes('hook_token'), 'staff never see passwords or tokens');
+await web('POST', '/api/staff/member', { code: 'PNW', active: false }, 'staff');
+assert.equal((await web('GET', '/api/auth/me', undefined, 'eddie')).data.signed_in, false, 'switching an airline off locks its contacts out');
+assert.equal((await PNW.get('/api/v1/me')).status, 401);
+await web('POST', '/api/staff/member', { code: 'PNW', active: true }, 'staff');
+
+// too many wrong passwords from one address
+for (let i = 0; i < 10; i++) await web('POST', '/api/auth/login', { email: 'eddie@pnw.test', password: 'nope-nope-' + i }, 'brute');
+assert.equal((await web('POST', '/api/auth/login', { email: 'eddie@pnw.test', password: 'moose-and-freight' }, 'brute')).status, 429, 'sign-in slows down after 10 misses');
+
+// the web app is served for its pages
+const assets = { fetch: async (req) => new Response('APP ' + new URL(req.url).pathname) };
+for (const pth of ['/app', '/staff', '/signin', '/join/abc', '/app/freight']) {
+  const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });
+  assert.equal(await r.text(), 'APP /app.html', pth);
+}
 
 console.log('Interline Bridge tests passed.');

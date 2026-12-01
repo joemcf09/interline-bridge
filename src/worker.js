@@ -18,6 +18,13 @@
 //        The flight in it is read (landed / filed / started, flight number, departure, arrival). If it landed at
 //        the destination of a shipment that member has claimed, that shipment is a match; with hook_auto on, a
 //        match is delivered. Answers like Discord does (204, or 200 with ?wait=true).
+// Accounts (cookie session; the web app at /app uses these):
+//   POST /api/auth/login {email, password}      an airline contact signs in
+//   POST /api/auth/staff {key}                  Interline staff sign in with the admin key
+//   POST /api/auth/logout      GET /api/auth/me
+//   GET  /api/join/:token      POST /api/join/:token {name, email, password}   accept an invite link
+//   /api/my/*     the signed-in airline: freight, hand over, connection (key, webhook), team
+//   /api/staff/*  staff: members, invites, switches, webhook messages
 // Public:
 //   GET  /api/public/board        recent shipments and counts, no pilot names
 // Staff (header  X-Admin-Key: <ADMIN_KEY>):
@@ -72,7 +79,12 @@ async function member(request, env) {
   const h = request.headers.get("authorization") || "";
   const key = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!key) return null;
-  return env.DB.prepare("SELECT code, name, site FROM members WHERE key_hash = ? AND active = 1").bind(await sha256hex(key)).first();
+  const m = await env.DB.prepare("SELECT code, name, site, last_api_at FROM members WHERE key_hash = ? AND active = 1").bind(await sha256hex(key)).first();
+  if (m && (!m.last_api_at || m.last_api_at < new Date(Date.now() - 600e3).toISOString())) {
+    try { await env.DB.prepare("UPDATE members SET last_api_at = ? WHERE code = ?").bind(now(), m.code).run(); } catch { /* older database */ }
+  }
+  if (m) delete m.last_api_at;
+  return m;
 }
 
 const isAdmin = (request, env) => safeEqual(request.headers.get("x-admin-key"), env.ADMIN_KEY);
@@ -345,7 +357,7 @@ async function admin(request, env, path) {
     const out = { code };
     if (b.new || !cur.hook_hash) {
       const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      await env.DB.prepare("UPDATE members SET hook_hash = ? WHERE code = ?").bind(await sha256hex(token), code).run();
+      await setHook(env, code, token);
       out.url = `${new URL(request.url).origin}/api/webhooks/${code}/${token}`;
       out.note = "Paste this address where the VA system asks for a Discord webhook URL. It is not shown again; send new:true for another.";
     } else {
@@ -366,12 +378,285 @@ async function admin(request, env, path) {
   return err("Not found.", 404);
 }
 
+// ------------------------------------------------------------ accounts, invites and sessions
+const SESSION_DAYS = 30, INVITE_DAYS = 7, PBKDF2_ROUNDS = 20000;
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const token = (n = 24) => b64u(crypto.getRandomValues(new Uint8Array(n)));
+const daysFromNow = (d) => new Date(Date.now() + d * 86400e3).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+async function setHook(env, code, tok) {
+  await env.DB.prepare("UPDATE members SET hook_hash = ?, hook_token = ? WHERE code = ?").bind(await sha256hex(tok), tok, code).run();
+}
+
+async function hashPassword(pw, salt = token(16)) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations: PBKDF2_ROUNDS }, k, 256);
+  return `pbkdf2$${PBKDF2_ROUNDS}$${salt}$${b64u(new Uint8Array(bits))}`;
+}
+async function checkPassword(pw, stored) {
+  const [, , salt] = String(stored || "").split("$");
+  return !!salt && safeEqual(await hashPassword(pw, salt), stored);
+}
+
+const ipOf = (request) => request.headers.get("cf-connecting-ip") || "local";
+async function tooManyLogins(env, request) {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND at >= ?")
+    .bind(ipOf(request), new Date(Date.now() - 15 * 60e3).toISOString()).first();
+  return (r && r.n) >= 10;
+}
+async function failedLogin(env, request) {
+  await env.DB.prepare("INSERT INTO login_attempts (ip, at) VALUES (?, ?)").bind(ipOf(request), new Date().toISOString()).run();
+  await env.DB.prepare("DELETE FROM login_attempts WHERE at < ?").bind(new Date(Date.now() - 86400e3).toISOString()).run();
+}
+
+function cookieOf(request, name) {
+  const m = (request.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? m[1] : "";
+}
+const sessionCookie = (tok, days) => `ib_s=${tok}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${days * 86400}`;
+
+async function startSession(env, role, accountId) {
+  const tok = token(32);
+  await env.DB.prepare("INSERT INTO sessions (token_hash, account_id, role, created, expires) VALUES (?,?,?,?,?)")
+    .bind(await sha256hex(tok), accountId ?? null, role, now(), daysFromNow(role === "staff" ? 1 : SESSION_DAYS)).run();
+  return sessionCookie(tok, role === "staff" ? 1 : SESSION_DAYS);
+}
+
+// The signed-in person: {role:"staff"} or {role:"member", account, member}. Browser calls must also send X-Interline: 1
+// (a page on another site can't add that header, so a stolen click can't act for the user).
+async function session(request, env) {
+  const tok = cookieOf(request, "ib_s");
+  if (!tok) return null;
+  const s = await env.DB.prepare("SELECT * FROM sessions WHERE token_hash = ? AND expires > ?").bind(await sha256hex(tok), now()).first();
+  if (!s) return null;
+  if (s.role === "staff") return env.ADMIN_KEY ? { role: "staff" } : null;
+  const a = await env.DB.prepare("SELECT id, member_code, name, email, last_login FROM accounts WHERE id = ? AND active = 1").bind(s.account_id).first();
+  if (!a) return null;
+  const m = await env.DB.prepare("SELECT code, name, site FROM members WHERE code = ? AND active = 1").bind(a.member_code).first();
+  return m ? { role: "member", account: a, member: m } : null;
+}
+const browserCall = (request) => request.method === "GET" || request.headers.get("x-interline") === "1";
+
+async function authRoutes(request, env, path) {
+  if (!browserCall(request)) return err("Missing X-Interline header.", 403);
+  if (path === "/api/auth/me") {
+    const me = await session(request, env);
+    if (!me) return json({ signed_in: false });
+    return json({ signed_in: true, role: me.role, account: me.account || null, member: me.member || null });
+  }
+  if (request.method !== "POST") return err("Not found.", 404);
+  if (path === "/api/auth/logout") {
+    const tok = cookieOf(request, "ib_s");
+    if (tok) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256hex(tok)).run();
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0) });
+  }
+  if (await tooManyLogins(env, request)) return err("Too many sign-in attempts. Wait 15 minutes and try again.", 429);
+  const b = (await readJson(request)) || {};
+  if (path === "/api/auth/staff") {
+    if (!env.ADMIN_KEY) return err("ADMIN_KEY is not set on the Worker.", 503);
+    if (!isAdmin({ headers: new Headers({ "x-admin-key": String(b.key || "").trim() }) }, env)) { await failedLogin(env, request); return err("That isn't the admin key.", 403); }
+    return json({ ok: true, role: "staff" }, 200, { "set-cookie": await startSession(env, "staff") });
+  }
+  if (path === "/api/auth/login") {
+    const email = clip(b.email, 254).toLowerCase();
+    const a = await env.DB.prepare("SELECT id, pass_hash FROM accounts WHERE email = ? AND active = 1").bind(email).first();
+    if (!a || !(await checkPassword(String(b.password || ""), a.pass_hash))) { await failedLogin(env, request); return err("Wrong email or password.", 403); }
+    await env.DB.prepare("UPDATE accounts SET last_login = ? WHERE id = ?").bind(now(), a.id).run();
+    return json({ ok: true, role: "member" }, 200, { "set-cookie": await startSession(env, "member", a.id) });
+  }
+  return err("Not found.", 404);
+}
+
+async function newInvite(env, code, contactName, by) {
+  const tok = token(24);
+  await env.DB.prepare("INSERT INTO invites (token_hash, member_code, contact_name, created_by, created, expires) VALUES (?,?,?,?,?,?)")
+    .bind(await sha256hex(tok), code, clip(contactName, 60), clip(by, 60), now(), daysFromNow(INVITE_DAYS)).run();
+  return tok;
+}
+async function inviteRow(env, tok) {
+  return env.DB.prepare(`SELECT i.*, m.name AS member_name FROM invites i JOIN members m ON m.code = i.member_code
+                         WHERE i.token_hash = ? AND i.used_at = '' AND i.revoked = 0 AND i.expires > ? AND m.active = 1`)
+    .bind(await sha256hex(tok), now()).first();
+}
+
+async function joinRoutes(request, env, tok) {
+  const inv = await inviteRow(env, tok);
+  if (!inv) return err("This invite link has been used, has expired, or was withdrawn. Ask Interline staff for a new one.", 404);
+  if (request.method === "GET") return json({ member: { code: inv.member_code, name: inv.member_name }, contact_name: inv.contact_name, expires: inv.expires });
+  if (request.method !== "POST" || !browserCall(request)) return err("Not found.", 404);
+  const b = (await readJson(request)) || {};
+  const name = clip(b.name, 60), email = clip(b.email, 254).toLowerCase(), pw = String(b.password || "");
+  if (!name) return err("Enter your name.");
+  if (!EMAIL.test(email)) return err("Enter a valid email address.");
+  if (pw.length < 10 || pw.length > 200) return err("Use a password of at least 10 characters.");
+  const had = await env.DB.prepare("SELECT id, member_code FROM accounts WHERE email = ?").bind(email).first();
+  if (had && had.member_code !== inv.member_code) return err("That email already belongs to another airline's account. Use a different email.", 409);
+  let id;
+  if (had) {    // an invite for an existing contact resets their password (lost passwords go through staff)
+    await env.DB.prepare("UPDATE accounts SET name = ?, pass_hash = ?, active = 1 WHERE id = ?").bind(name, await hashPassword(pw), had.id).run();
+    await env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(had.id).run();
+    id = had.id;
+  } else {
+    const r = await env.DB.prepare("INSERT INTO accounts (member_code, name, email, pass_hash, created) VALUES (?,?,?,?,?) RETURNING id")
+      .bind(inv.member_code, name, email, await hashPassword(pw), now()).first();
+    id = r.id;
+  }
+  const used = await env.DB.prepare("UPDATE invites SET used_at = ? WHERE id = ? AND used_at = ''").bind(now(), inv.id).run();
+  if (!used.meta.changes) return err("This invite link was just used.", 409);
+  await env.DB.prepare("UPDATE accounts SET last_login = ? WHERE id = ?").bind(now(), id).run();
+  return json({ ok: true, member: inv.member_code }, 200, { "set-cookie": await startSession(env, "member", id) });
+}
+
+// ------------------------------------------------------------ the airline's own pages (/api/my/*)
+async function lastActivity(env, code) {
+  const r = await env.DB.prepare("SELECT at, kind FROM events WHERE va = ? ORDER BY id DESC LIMIT 1").bind(code).first();
+  return r ? { at: r.at, kind: r.kind } : null;
+}
+
+async function myRoutes(request, env, url, path, me) {
+  const code = me.member.code, get = request.method === "GET", post = request.method === "POST";
+  const m = me.member;
+  if (get && path === "/api/my/freight") {
+    const gw = clip(url.searchParams.get("gateway"), 4).toUpperCase();
+    const w = await (await waiting(url, env, m)).json();
+    const c = await (await carrying(env, m)).json();
+    const s = await (await sent(url, env, m)).json();
+    const { results: gws } = await env.DB.prepare(`SELECT gateway, COUNT(*) AS n FROM shipments WHERE status = 'waiting' AND from_va != ? AND handed_at >= ?
+                                                   GROUP BY gateway ORDER BY n DESC`).bind(code, daysAgo(WAIT_DAYS)).all();
+    return json({ waiting: w.shipments || [], carrying: c.shipments || [], sent: s.shipments || [], gateways: gws, gateway: gw });
+  }
+  if (post && path === "/api/my/handover") return handOver(request, env, m);
+  const act_ = path.match(/^\/api\/my\/shipments\/([A-Za-z0-9_.-]{1,48})\/(claim|release|deliver)$/);
+  if (post && act_) return act(request, env, m, act_[1], act_[2]);
+  if (get && path === "/api/my/connection") {
+    const row = await env.DB.prepare("SELECT hook_hash, hook_token, hook_auto, key_set_at, last_api_at FROM members WHERE code = ?").bind(code).first();
+    const { results } = await env.DB.prepare("SELECT at, kind, flight, dep, arr, delivered, matches FROM hook_events WHERE va = ? ORDER BY id DESC LIMIT 10").bind(code).all();
+    return json({
+      hook_url: row.hook_token ? `${url.origin}/api/webhooks/${code}/${row.hook_token}` : "",
+      hook_hidden: !!row.hook_hash && !row.hook_token,        // made before addresses were kept: replace it to see it here
+      hook_auto: !!row.hook_auto, key_set_at: row.key_set_at || "", last_api_at: row.last_api_at || "",
+      hook_events: results.map((e) => ({ ...e, delivered: JSON.parse(e.delivered || "[]"), matches: JSON.parse(e.matches || "[]") })),
+    });
+  }
+  if (post && path === "/api/my/key") {
+    const key = newKey(code);
+    await env.DB.prepare("UPDATE members SET key_hash = ?, key_set_at = ? WHERE code = ?").bind(await sha256hex(key), now(), code).run();
+    return json({ key, note: "Copy it now: it isn't shown again. Any older key has stopped working." });
+  }
+  if (post && path === "/api/my/hook") {
+    const b = (await readJson(request)) || {};
+    const out = {};
+    if (b.new) { const tok = token(24); await setHook(env, code, tok); out.hook_url = `${url.origin}/api/webhooks/${code}/${tok}`; }
+    if (typeof b.auto === "boolean") { await env.DB.prepare("UPDATE members SET hook_auto = ? WHERE code = ?").bind(b.auto ? 1 : 0, code).run(); out.hook_auto = b.auto; }
+    return json(out);
+  }
+  if (get && path === "/api/my/team") {
+    const { results: people } = await env.DB.prepare("SELECT id, name, email, created, last_login FROM accounts WHERE member_code = ? AND active = 1 ORDER BY created").bind(code).all();
+    const { results: pending } = await env.DB.prepare("SELECT id, contact_name, created, expires FROM invites WHERE member_code = ? AND used_at = '' AND revoked = 0 AND expires > ? ORDER BY id DESC")
+      .bind(code, now()).all();
+    return json({ people: people.map((p) => ({ ...p, you: p.id === me.account.id })), pending });
+  }
+  if (post && path === "/api/my/team/invite") {
+    const b = (await readJson(request)) || {};
+    const tok = await newInvite(env, code, b.name, me.account.name);
+    return json({ link: `${url.origin}/join/${tok}`, expires_days: INVITE_DAYS });
+  }
+  if (post && path === "/api/my/team/remove") {
+    const b = (await readJson(request)) || {};
+    if (Number(b.id) === me.account.id) return err("You can't remove yourself. Ask a teammate or Interline staff.", 409);
+    const r = await env.DB.prepare("UPDATE accounts SET active = 0 WHERE id = ? AND member_code = ?").bind(Number(b.id), code).run();
+    await env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(Number(b.id)).run();
+    return r.meta.changes ? json({ ok: true }) : err("Not on your team.", 404);
+  }
+  if (post && path === "/api/my/team/revoke") {
+    const b = (await readJson(request)) || {};
+    await env.DB.prepare("UPDATE invites SET revoked = 1 WHERE id = ? AND member_code = ?").bind(Number(b.id), code).run();
+    return json({ ok: true });
+  }
+  if (post && path === "/api/my/password") {
+    const b = (await readJson(request)) || {};
+    const a = await env.DB.prepare("SELECT pass_hash FROM accounts WHERE id = ?").bind(me.account.id).first();
+    if (!(await checkPassword(String(b.current || ""), a.pass_hash))) return err("Your current password isn't right.", 403);
+    if (String(b.password || "").length < 10) return err("Use a password of at least 10 characters.");
+    await env.DB.prepare("UPDATE accounts SET pass_hash = ? WHERE id = ?").bind(await hashPassword(String(b.password)), me.account.id).run();
+    return json({ ok: true });
+  }
+  return err("Not found.", 404);
+}
+
+// ------------------------------------------------------------ staff pages (/api/staff/*)
+async function staffRoutes(request, env, url, path) {
+  const get = request.method === "GET", post = request.method === "POST";
+  if (get && path === "/api/staff/members") {
+    const { results: ms } = await env.DB.prepare("SELECT code, name, site, active, created, hook_hash, hook_auto, key_set_at, last_api_at FROM members ORDER BY created").all();
+    const out = [];
+    for (const m of ms) {
+      const { results: people } = await env.DB.prepare("SELECT id, name, email, last_login FROM accounts WHERE member_code = ? AND active = 1 ORDER BY created").bind(m.code).all();
+      const { results: pending } = await env.DB.prepare("SELECT id, contact_name, created, expires FROM invites WHERE member_code = ? AND used_at = '' AND revoked = 0 AND expires > ?").bind(m.code, now()).all();
+      const hook = await env.DB.prepare("SELECT at, kind FROM hook_events WHERE va = ? ORDER BY id DESC LIMIT 1").bind(m.code).first();
+      const counts = await env.DB.prepare(`SELECT SUM(from_va = ?) AS handed, SUM(carrier_va = ? AND status = 'delivered') AS delivered,
+                                           SUM(carrier_va = ? AND status = 'claimed') AS carrying FROM shipments`).bind(m.code, m.code, m.code).first();
+      out.push({ code: m.code, name: m.name, site: m.site, active: !!m.active, created: m.created, people, pending,
+        connection: { api: !!m.last_api_at, last_api_at: m.last_api_at || "", hook: !!m.hook_hash, hook_auto: !!m.hook_auto, last_hook: hook || null },
+        activity: await lastActivity(env, m.code), counts: { handed: counts.handed || 0, delivered: counts.delivered || 0, carrying: counts.carrying || 0 } });
+    }
+    return json({ members: out });
+  }
+  if (get && path === "/api/staff/hooks") {
+    const code = clip(url.searchParams.get("code"), 6).toUpperCase();
+    const { results } = await env.DB.prepare(`SELECT id, va, at, kind, flight, dep, arr, delivered, matches, raw FROM hook_events
+                                              ${code ? "WHERE va = ?" : ""} ORDER BY id DESC LIMIT 30`).bind(...(code ? [code] : [])).all();
+    return json({ events: results });
+  }
+  if (!post) return err("Not found.", 404);
+  const b = (await readJson(request)) || {};
+  const code = clip(b.code, 6).toUpperCase();
+  if (path === "/api/staff/invite") {
+    if (!CODE.test(code)) return err("Code must be 2-6 capital letters or digits, like ARC.");
+    const had = await env.DB.prepare("SELECT code FROM members WHERE code = ?").bind(code).first();
+    if (!had) {
+      const name = clip(b.name, 80);
+      if (!name) return err("Enter the airline's name.");
+      // a new member starts with a key nobody knows; its contact makes the real one on the Connection page
+      await env.DB.prepare("INSERT INTO members (code, name, site, key_hash, active, created) VALUES (?,?,?,?,1,?)")
+        .bind(code, name, clip(b.site, 120), await sha256hex(token(32)), now()).run();
+    }
+    const tok = await newInvite(env, code, b.contact_name, "Interline staff");
+    return json({ code, link: `${url.origin}/join/${tok}`, expires_days: INVITE_DAYS, new_member: !had });
+  }
+  if (path === "/api/staff/invite/revoke") {
+    await env.DB.prepare("UPDATE invites SET revoked = 1 WHERE id = ?").bind(Number(b.id)).run();
+    return json({ ok: true });
+  }
+  if (!(await env.DB.prepare("SELECT code FROM members WHERE code = ?").bind(code).first())) return err(`${code || "That"} is not a member.`, 404);
+  if (path === "/api/staff/member") {
+    if (typeof b.active === "boolean") await env.DB.prepare("UPDATE members SET active = ? WHERE code = ?").bind(b.active ? 1 : 0, code).run();
+    if (typeof b.auto === "boolean") await env.DB.prepare("UPDATE members SET hook_auto = ? WHERE code = ?").bind(b.auto ? 1 : 0, code).run();
+    if (typeof b.name === "string" && clip(b.name, 80)) await env.DB.prepare("UPDATE members SET name = ? WHERE code = ?").bind(clip(b.name, 80), code).run();
+    if (typeof b.site === "string") await env.DB.prepare("UPDATE members SET site = ? WHERE code = ?").bind(clip(b.site, 120), code).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/staff/person") {
+    await env.DB.prepare("UPDATE accounts SET active = ? WHERE id = ? AND member_code = ?").bind(b.active ? 1 : 0, Number(b.id), code).run();
+    if (!b.active) await env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(Number(b.id)).run();
+    return json({ ok: true });
+  }
+  return err("Not found.", 404);
+}
+
 // ------------------------------------------------------------ router
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
-    if (!path.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
+    if (!path.startsWith("/api/")) {
+      if (!env.ASSETS) return new Response("Not found", { status: 404 });
+      // the web app: sign-in, invite links, the airline's pages and staff pages are all /app.html
+      if (path === "/app" || path === "/staff" || path === "/signin" || path.startsWith("/join/") || path.startsWith("/app/"))
+        return env.ASSETS.fetch(new Request(new URL("/app.html", url), request));
+      return env.ASSETS.fetch(request);
+    }
     try {
       if (path === "/api/ping") return json({ ok: true, bridge: "Interline Bridge", time: now() });
       if (path === "/api/public/board") {
@@ -379,6 +664,16 @@ export default {
         return board(env);
       }
       if (path.startsWith("/api/admin/")) return admin(request, env, path);
+      if (path.startsWith("/api/auth/")) return authRoutes(request, env, path);
+      const join = path.match(/^\/api\/join\/([A-Za-z0-9_-]{16,64})$/);
+      if (join) return joinRoutes(request, env, join[1]);
+      if (path.startsWith("/api/my/") || path.startsWith("/api/staff/")) {
+        if (!browserCall(request)) return err("Missing X-Interline header.", 403);
+        const me = await session(request, env);
+        if (!me) return err("Sign in first.", 401);
+        if (path.startsWith("/api/staff/")) return me.role === "staff" ? staffRoutes(request, env, url, path) : err("Interline staff only.", 403);
+        return me.role === "member" ? myRoutes(request, env, url, path, me) : err("Sign in as an airline contact for this page.", 403);
+      }
       const hook = path.match(/^\/api\/webhooks\/([A-Z0-9]{2,6})\/([A-Za-z0-9_-]{16,64})$/);
       if (hook) return request.method === "POST" ? webhook(request, env, url, hook[1], hook[2]) : err("Not found.", 404);
       if (!path.startsWith("/api/v1/")) return err("Not found.", 404);

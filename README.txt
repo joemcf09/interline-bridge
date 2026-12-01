@@ -53,6 +53,25 @@ ADDING ANOTHER VA LATER (Heritage, Air Malpi...)
    list at the top of src/worker.js. A manual page for VAs without their own
    site code comes later.
 
+MEMBER ACCOUNTS (THE WEB APP)  ← the everyday way to run the Bridge
+   One time, on the live database, then deploy:
+     npx wrangler d1 execute interline-bridge-db --remote --file=migrations/2026-11-30-accounts.sql
+     npx wrangler deploy
+
+   Staff: open https://bridge.pac-va.com/staff and sign in with the admin key.
+     - Invite an airline: code, name, website, contact's name -> an invite link.
+       Send the link privately (Discord DM). It works once, for 7 days.
+     - Manage: see contacts, withdraw invites, switch an airline off, switch
+       webhook auto-delivery, read the webhook messages a member's system sent.
+     - Lost password: make a new invite link for that airline; the contact uses
+       it with the same email to set a new password.
+   Airline contacts: https://bridge.pac-va.com/signin
+     - Freight: claim what's waiting at gateways, mark it delivered, give it back.
+     - Hand over: leave freight at a gateway for another member, by hand.
+     - Connection: make the API key (shown once) and the webhook address.
+     - Team: invite teammates, remove them. Account: change password.
+   No more curl commands for any of this. The admin calls below still work.
+
 WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
    Some VA systems can't call the Bridge's API but can post Discord webhooks
    (Nexus's free "Discord alerts" mod has a Webhook Override per event). The
