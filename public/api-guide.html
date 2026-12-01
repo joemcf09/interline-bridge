@@ -33,6 +33,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 <tr><td><code>POST /api/v1/shipments/{id}/claim</code></td><td>"We'll take it." Body <code>{"pilot":"ARC0001","flight":"ARC412"}</code>, both optional.</td></tr>
 <tr><td><code>POST /api/v1/shipments/{id}/release</code></td><td>Give a claimed piece back.</td></tr>
 <tr><td><code>POST /api/v1/shipments/{id}/deliver</code></td><td>Delivered (claims it first if nobody had). Same optional body.</td></tr>
+<tr><td><code>GET</code> / <code>POST /api/v1/network</code></td><td>Your gateways and the airports you fly on to: <code>{"gateways":{"PANC":["PALJ","PAGA"],"KCVG":[]}}</code>. An empty list means anywhere you can route. Other members send freight for these airports to your gateways.</td></tr>
 </table></div>
 <h2>A shipment</h2>
 <pre>{
