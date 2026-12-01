@@ -79,6 +79,7 @@ tr:last-child td{border-bottom:0}
 details summary{cursor:pointer;font-weight:600;color:var(--navy)}
 pre{background:var(--mist);border:1px solid var(--line);padding:10px;font:12px var(--mono);overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:220px}
 .err{color:var(--bad);font-size:14px;margin-top:10px;min-height:1em}
+input::placeholder{text-transform:none;font-family:var(--sans)}
 </style>
 </head>
 <body>
@@ -118,6 +119,8 @@ const S = { me: null };
 async function boot() {
   const p = location.pathname;
   const join = p.match(/^\/join\/([A-Za-z0-9_-]+)$/);
+  const crew = p.match(/^\/crew\/([A-Za-z0-9]{2,6})$/);
+  if (crew) { $("#who").innerHTML = `<a href="/connect.html" class="small">How Interline works</a>`; return crewPage(crew[1].toUpperCase()); }
   S.as = p === "/staff" ? "staff" : "member";       // staff and airline sign-ins are separate: both can be on at once
   try { S.me = await api(`/api/auth/me?as=${S.as}`); } catch (e) { S.me = { signed_in: false }; }
   renderWho();
@@ -149,7 +152,7 @@ function signinPage(mode) {
       <div class="err" id="serr" role="alert"></div>
     </form>
     <p class="small muted" style="margin:6px 0 0">${mode === "staff" ? `Airline contact? <a href="/signin">Sign in here</a>.`
-      : `Forgot your password? Ask Interline staff for a new link: it lets you set a new one. · <a href="/staff">Staff sign-in</a>`}</p>
+      : `Forgot your password? Ask Interline staff for a new link: it lets you set a new one. · <a href="/staff">Staff sign-in</a> · <a href="/connect.html">How to connect your airline</a>`}</p>
   </div></div>`;
   $("#sf").onsubmit = async (e) => {
     e.preventDefault(); $("#serr").textContent = "";
@@ -287,8 +290,10 @@ async function connectionTab() {
         : `<div class="empty small">Nothing received yet. Send a test from your system, then reload this page.</div>`}
       <label class="switch"><input type="checkbox" id="auto" ${c.hook_auto ? "checked" : ""}><span><b>Deliver automatically</b><br><span class="small muted">When a landing matches freight you've claimed (same gateway and destination), mark it delivered without clicking. Turn it on once real landings read right above.</span></span></label></div>
   </div>
+  <div id="crewCard" style="margin-top:16px"></div>
   <div class="card navy" style="margin-top:16px"><div class="row"><div style="flex:1;min-width:240px"><h2 style="font-size:18px">No system to connect? Nothing to set up.</h2><div class="muted small">Use the Freight tab: claim pieces at a gateway, fly them with your own pilots and ACARS, press Delivered.</div></div><button class="btn" id="goFreight">Open the Freight tab</button></div></div>`;
   $("#goFreight").onclick = () => { history.pushState(null, "", "/app/freight"); memberPage(); };
+  crewCard();
   $("#newKey").onclick = async () => {
     try { const r = await api("/api/my/key", {}); $("#keyOut").innerHTML = `<div class="secret"><b>Your new API key</b> <span class="small">· copy it now, it isn't shown again</span><div style="margin-top:8px">${copyBox(r.key)}</div></div>`; $("#newKey").textContent = "Replace key"; $("#keyMade").textContent = "just now"; }
     catch (e) { toast(e.message, 7000); }
@@ -328,6 +333,101 @@ function accountTab() {
     try { await api("/api/my/password", { current: $("#pc").value, password: $("#pn").value }); toast("Password changed."); $("#pf").reset(); }
     catch (err) { $("#perr").textContent = err.message; }
   };
+}
+
+/* ---------------------------------------------------------------- crew and network settings (Connection tab) */
+async function crewCard() {
+  const box = $("#crewCard"); if (!box) return;
+  let c; try { c = await api("/api/my/crew"); } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const net = Object.entries(c.network.gateways || {});
+  const embed = `<div id="interline-freight"></div>\n<script src="${location.origin}/widget.js" data-airline="${S.me.member.code}" async></` + `script>`;
+  box.innerHTML = `<div class="grid2">
+    <div class="card green"><h2>Your network and crew</h2>
+      <p class="muted small" style="margin:6px 0 0">Where ${esc(S.me.member.code)} takes freight on from, and where to. Other members (PAC included) send freight for these airports to your gateways, and your pilots see it on your crew page.</p>
+      <form id="cf">
+        <span class="lbl" style="margin-top:12px">Gateways and the airports you fly on to</span>
+        <div id="gwRows">${(net.length ? net : [["", []]]).map(([g, d]) => gwRow(g, d)).join("")}</div>
+        <button type="button" class="linkbtn" id="addGw" style="margin-top:6px">+ Add a gateway</button>
+        <div class="row" style="margin-top:4px">
+          <div class="field"><label class="lbl" for="cc">Crew code ${c.crew_code_set ? "(set: type a new one to change it)" : "(pilots claim with this)"}</label><input id="cc" placeholder="${c.crew_code_set ? "••••••••" : "at least 6 characters"}" autocomplete="off"></div>
+          <div class="field" style="max-width:190px"><label class="lbl" for="gb">Give back if not delivered in</label><select id="gb">${[[0, "Never"], [24, "24 hours"], [48, "48 hours"], [72, "72 hours"], [120, "5 days"], [168, "7 days"]].map(([v, l]) => `<option value="${v}" ${(c.giveback_hours || (c.crew_code_set ? 0 : 72)) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+        <div class="field"><label class="lbl" for="dh">Discord webhook for freight alerts (from your own server)</label><input id="dh" placeholder="${esc(c.discord_hint || "https://discord.com/api/webhooks/…")}" autocomplete="off"></div>
+        <div class="field" style="max-width:260px"><label class="lbl" for="am">Alerts</label><select id="am"><option value="each" ${c.alert_mode === "each" ? "selected" : ""}>Every new piece</option><option value="digest" ${c.alert_mode === "digest" ? "selected" : ""}>A summary every 6 hours</option><option value="off" ${c.alert_mode === "off" ? "selected" : ""}>Off</option></select></div>
+        <div class="row" style="margin-top:14px"><button class="btn" type="submit">Save</button>${c.discord_set ? `<button class="btn ghost" type="button" id="testAlert">Send a test alert</button>` : ""}${c.discord_set ? `<button class="linkbtn" type="button" id="rmHook">Remove webhook</button>` : ""}</div>
+        <div class="err" id="cerr" role="alert"></div>
+      </form></div>
+    <div class="card"><h2>Your pilots' crew page</h2>
+      <p class="muted small" style="margin:6px 0 0">Share this with your pilots. They claim freight there with their pilot ID and your crew code, fly it as a charter in your own system, and it's delivered when they land (webhook) or when someone presses Delivered.</p>
+      <div style="margin-top:10px">${copyBox(c.crew_url)}</div>
+      <span class="lbl" style="margin-top:16px">Put the freight list on your own website</span>
+      <p class="muted small" style="margin:0 0 8px">Paste this where it should appear. It updates on its own and shows nothing private.</p>
+      <pre style="margin:0">${esc(embed)}</pre><button class="btn ghost sm" type="button" data-copy="${esc(embed)}" style="margin-top:8px">Copy code</button>
+      <p class="small muted" style="margin:12px 0 0">Step-by-step for your system: <a href="/connect.html" target="_blank" rel="noopener">Connect your airline</a>.</p></div></div>`;
+  const rows = $("#gwRows");
+  $("#addGw").onclick = () => rows.insertAdjacentHTML("beforeend", gwRow("", []));
+  rows.addEventListener("click", (e) => { const b = e.target.closest("[data-rmgw]"); if (b) b.closest(".gwrow").remove(); });
+  $("#cf").onsubmit = async (e) => {
+    e.preventDefault(); $("#cerr").textContent = "";
+    const gateways = {};
+    rows.querySelectorAll(".gwrow").forEach((r) => { const g = r.querySelector("[data-g]").value.trim().toUpperCase(); if (g) gateways[g] = r.querySelector("[data-d]").value; });
+    const body = { network: { gateways }, alert_mode: $("#am").value, giveback_hours: Number($("#gb").value) };
+    if ($("#cc").value.trim()) body.crew_code = $("#cc").value.trim();
+    if ($("#dh").value.trim()) body.discord_webhook = $("#dh").value.trim();
+    try { await api("/api/my/crew", body); toast("Saved."); crewCard(); } catch (err) { $("#cerr").textContent = err.message; }
+  };
+  if ($("#testAlert")) $("#testAlert").onclick = async () => { try { await api("/api/my/crew/test", {}); toast("Test alert sent. Check your Discord channel."); } catch (e) { toast(e.message, 7000); } };
+  if ($("#rmHook")) $("#rmHook").onclick = async () => { try { await api("/api/my/crew", { discord_webhook: "" }); toast("Webhook removed."); crewCard(); } catch (e) { toast(e.message); } };
+}
+const gwRow = (g, d) => `<div class="row gwrow" style="margin-top:6px;align-items:flex-start"><input data-g value="${esc(g)}" placeholder="PANC" maxlength="4" aria-label="Gateway" style="width:84px;border:1px solid #D0D6DE;padding:8px 10px;font:14px var(--mono);text-transform:uppercase">
+  <input data-d value="${esc((d || []).join(" "))}" placeholder="Airports you fly on to, e.g. PALJ PAGA PAYA (empty: anywhere)" aria-label="Destinations" style="flex:1;min-width:200px;border:1px solid #D0D6DE;padding:8px 10px;font:14px var(--mono);text-transform:uppercase">
+  <button type="button" class="linkbtn" data-rmgw style="padding-top:9px">Remove</button></div>`;
+
+/* ---------------------------------------------------------------- the pilots' crew page (public) */
+async function crewPage(code) {
+  let d; try { d = await api(`/api/public/crew/${code}`); }
+  catch (e) { $("#root").innerHTML = `<div class="wrap narrow"><div class="card" style="margin-top:20px"><h1 style="font-size:24px">No crew page here</h1><p class="muted">${esc(e.message)}</p></div></div>`; return; }
+  document.title = `${d.member.name} · Interline crew`;
+  $("#barSub").textContent = `Bridge · ${d.member.name} crew`;
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(`ib-crew-${code}`) || "{}"); } catch (e) { saved = {}; }
+  const gws = Object.keys(d.gateways);
+  $("#root").innerHTML = `<div class="wrap"><div class="grid-staff">
+    <div class="card"><div class="row"><h1 style="font-size:24px">Interline freight for ${esc(d.member.name)} pilots</h1>${gws.length ? `<span class="muted small" style="margin-left:auto">Gateways: ${gws.map(esc).join(" · ")}</span>` : ""}</div>
+      <p class="muted" style="margin:6px 0 0">Freight other alliance airlines left at ${esc(d.member.name)}'s gateways. Claim a piece, fly it as a charter in ${esc(d.member.name)}'s own system, and it's delivered when you land.</p>
+      ${d.waiting.length ? `<div class="tablebox"><table><tr><th>Piece</th><th>Route</th><th>Weight</th><th>From</th><th></th></tr>${d.waiting.map((x) => `<tr data-row="${esc(x.id)}"><td><b>${esc(x.description)}</b>${x.shc.length ? " " + x.shc.map((c) => `<span class="st wait">${esc(c)}</span>`).join(" ") : ""}<div class="small muted">${x.note ? esc(x.note) + " · " : ""}waiting ${when(x.handed_at).replace(" ago", "")}</div></td>
+        <td class="route">${esc(x.gateway)} → ${esc(x.dest)}${x.dest_name ? `<div class="small muted" style="font-family:var(--sans);font-weight:400">${esc(x.dest_name)}</div>` : ""}</td><td>${fmt(x.lb)} lb${x.pcs > 1 ? ` · ${x.pcs} pcs` : ""}</td><td>${esc(x.from_va)}</td>
+        <td><button class="btn sm" data-pick="${esc(x.id)}">Claim</button></td></tr>`).join("")}</table></div>` : `<div class="empty">Nothing waiting right now. New freight is posted to your airline's Discord when it arrives.</div>`}
+      ${d.taken.length ? `<span class="lbl" style="margin-top:16px">Taken by ${esc(d.member.code)} pilots</span><div class="tablebox"><table>${d.taken.map((x) => `<tr><td><b>${esc(x.description)}</b><div class="small muted">${esc(x.pilot || d.member.code)}${x.due ? ` · back on the board ${new Date(x.due).toLocaleString("en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} if not delivered` : ""}</div></td><td class="route">${esc(x.gateway)} → ${esc(x.dest)}</td><td><button class="linkbtn" data-giveback="${esc(x.id)}">Give back</button></td></tr>`).join("")}</table></div>` : ""}
+    </div>
+    <div class="stack"><div class="card blue" id="claimBox"><h2>Claim a piece</h2><p class="muted small" style="margin:6px 0 0">${d.crew_ready ? "Pick a piece on the left, then enter your pilot ID and your airline's crew code." : `${esc(d.member.name)} hasn't set a crew code yet. Ask your airline's staff.`}</p>
+      <form id="crewForm"><div class="field"><label class="lbl" for="pid">Your ${esc(d.member.code)} pilot ID</label><input id="pid" value="${esc(saved.pilot || "")}" placeholder="${esc(d.member.code)}0012" required autocomplete="username"></div>
+        <div class="field"><label class="lbl" for="ccode">Crew code</label><input id="ccode" type="password" value="${esc(saved.code || "")}" required autocomplete="current-password"></div>
+        <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="remember" ${saved.pilot ? "checked" : ""}> Remember on this computer</label>
+        <input type="hidden" id="pickId"><div id="picked" class="notice" hidden></div>
+        <button class="btn" type="submit" style="margin-top:14px;width:100%" ${d.crew_ready ? "" : "disabled"}>Claim for my flight</button><div class="err" id="crewErr" role="alert"></div></form></div>
+      <div id="claimDone"></div></div></div></div>`;
+  const remember = () => { try { if ($("#remember").checked) localStorage.setItem(`ib-crew-${code}`, JSON.stringify({ pilot: $("#pid").value.trim(), code: $("#ccode").value })); else localStorage.removeItem(`ib-crew-${code}`); } catch (e) { /* private window */ } };
+  document.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => {
+    const x = d.waiting.find((w) => w.id === b.dataset.pick); $("#pickId").value = x.id;
+    $("#picked").hidden = false; $("#picked").innerHTML = `<b>${esc(x.description)}</b> · <span class="route">${esc(x.gateway)} → ${esc(x.dest)}</span> · ${fmt(x.lb)} lb`;
+    document.querySelectorAll("[data-row]").forEach((r) => r.style.background = r.dataset.row === x.id ? "#FBF6EC" : ""); $("#pid").focus();
+  });
+  $("#crewForm").onsubmit = async (e) => {
+    e.preventDefault(); $("#crewErr").textContent = "";
+    const id = $("#pickId").value; if (!id) { $("#crewErr").textContent = "Pick a piece on the left first."; return; }
+    try {
+      const r = await api(`/api/crew/${code}/claim/${encodeURIComponent(id)}`, { pilot: $("#pid").value, code: $("#ccode").value }); remember();
+      const x = r.shipment;
+      $("#claimDone").innerHTML = `<div class="card green"><span class="lbl" style="color:var(--ok)">Claimed · held for ${esc(x.carrier_pilot)}${d.giveback_hours ? ` for ${d.giveback_hours} h` : ""}</span>
+        <ol style="margin:8px 0 0;padding-left:18px;line-height:1.75"><li>Book a charter in ${esc(d.member.name)}'s system: <b class="route">${esc(x.gateway)} → ${esc(x.dest)}</b>, ${fmt(x.lb)} lb cargo.</li><li>Fly it with your usual ACARS.</li>
+        <li>It's delivered when you land at ${esc(x.dest)}${x.dest_name ? ` (${esc(x.dest_name)})` : ""}. Not going after all? Use Give back on this page.</li></ol></div>`;
+      toast("Claimed. It's yours to fly.", 5000); setTimeout(() => crewPage(code), 2500);
+    } catch (err) { $("#crewErr").textContent = err.message; }
+  };
+  document.querySelectorAll("[data-giveback]").forEach((b) => b.onclick = async () => {
+    if (!$("#pid").value || !$("#ccode").value) { $("#crewErr").textContent = "Enter your pilot ID and crew code first, then press Give back."; $("#pid").focus(); return; }
+    try { await api(`/api/crew/${code}/release/${encodeURIComponent(b.dataset.giveback)}`, { pilot: $("#pid").value, code: $("#ccode").value }); toast("Given back. It's on the board again."); crewPage(code); }
+    catch (err) { $("#crewErr").textContent = err.message; }
+  });
 }
 
 /* ---------------------------------------------------------------- staff */

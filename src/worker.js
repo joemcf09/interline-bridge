@@ -13,6 +13,7 @@
 //   POST /api/v1/shipments/:id/claim    {pilot?, flight?}  "we'll take it"
 //   POST /api/v1/shipments/:id/release                     give a claimed piece back
 //   POST /api/v1/shipments/:id/deliver  {pilot?, flight?}  delivered (claims it first if nobody had)
+//   GET  /api/v1/network   POST /api/v1/network {gateways: {PANC: ["PALJ"], KCVG: []}}  this member's gateways (empty list: anywhere)
 // Discord-style webhook (for VA systems that only speak Discord, like Nexus's "Discord alerts" mod):
 //   POST /api/webhooks/<CODE>/<hook token>       a Discord webhook message (JSON or multipart payload_json).
 //        The flight in it is read (landed / filed / started, flight number, departure, arrival). If it landed at
@@ -25,8 +26,14 @@
 //   GET  /api/join/:token      POST /api/join/:token {name, email, password}   accept an invite link
 //   /api/my/*     the signed-in airline: freight, hand over, connection (key, webhook), team
 //   /api/staff/*  staff: members, invites, switches, webhook messages
+// Crew (pilots, no account; the airline's crew code):
+//   GET  /api/public/crew/:CODE                 freight waiting at that airline's gateways (also the website widget)
+//   POST /api/crew/:CODE/claim/:id {pilot, code}   a pilot claims a piece for their flight
+//   POST /api/crew/:CODE/release/:id {pilot, code} the same pilot gives it back
 // Public:
 //   GET  /api/public/board        recent shipments and counts, no pilot names
+//   GET  /api/public/networks     each member's gateways and the airports it flies on to (PAC reads this)
+// Every hour (cron): Discord digests, and claimed pieces past an airline's give-back time go back on the board.
 // Staff (header  X-Admin-Key: <ADMIN_KEY>):
 //   GET  /api/admin/members
 //   POST /api/admin/members         {code, name, site?}  add a member; its key is shown once
@@ -153,6 +160,7 @@ async function handOver(request, env, me) {
     await event(env, p.id, me.code, "handed", p.arrived_flight ? `Arrived on ${p.arrived_flight}` : "");
     out.accepted.push(p.id);
   }
+  if (out.accepted.length) { try { await alertNew(env, me.code, out.accepted); } catch { /* an alert never blocks a handover */ } }
   return json(out, out.accepted.length || out.unchanged.length || !out.rejected.length ? 200 : 400);
 }
 
@@ -577,6 +585,43 @@ async function myRoutes(request, env, url, path, me) {
     await env.DB.prepare("UPDATE invites SET revoked = 1 WHERE id = ? AND member_code = ?").bind(Number(b.id), code).run();
     return json({ ok: true });
   }
+  if (get && path === "/api/my/crew") {
+    const r = await env.DB.prepare("SELECT network, crew_hash, discord_hook, alert_mode, giveback_hours FROM members WHERE code = ?").bind(code).first();
+    return json({ network: parseNet(r.network), crew_code_set: !!r.crew_hash, discord_set: !!r.discord_hook,
+      discord_hint: r.discord_hook ? r.discord_hook.replace(/\/[A-Za-z0-9_-]{20,100}$/, "/••••") : "", alert_mode: r.alert_mode || "each",
+      giveback_hours: r.giveback_hours || 0, crew_url: `${url.origin}/crew/${code}` });
+  }
+  if (post && path === "/api/my/crew") {
+    const b = (await readJson(request)) || {};
+    if (b.network !== undefined) {
+      const c = cleanNetwork(b.network);
+      if (c.error) return err(c.error);
+      await env.DB.prepare("UPDATE members SET network = ? WHERE code = ?").bind(JSON.stringify(c.network), code).run();
+    }
+    if (typeof b.crew_code === "string" && b.crew_code.trim()) {
+      if (b.crew_code.trim().length < 6) return err("Use a crew code of at least 6 characters.");
+      await env.DB.prepare("UPDATE members SET crew_hash = ? WHERE code = ?").bind(await crewHash(b.crew_code, code), code).run();
+    }
+    if (typeof b.discord_webhook === "string") {
+      const h = b.discord_webhook.trim();
+      if (h && !DISCORD_HOOK.test(h)) return err("That isn't a Discord webhook address (it starts https://discord.com/api/webhooks/).");
+      await env.DB.prepare("UPDATE members SET discord_hook = ? WHERE code = ?").bind(h, code).run();
+    }
+    if (["each", "digest", "off"].includes(b.alert_mode)) await env.DB.prepare("UPDATE members SET alert_mode = ? WHERE code = ?").bind(b.alert_mode, code).run();
+    if (b.giveback_hours !== undefined) {
+      const h = Math.round(Number(b.giveback_hours));
+      if (!(h === 0 || (h >= 6 && h <= 720))) return err("Give-back time is 6 to 720 hours, or 0 for never.");
+      await env.DB.prepare("UPDATE members SET giveback_hours = ? WHERE code = ?").bind(h, code).run();
+    }
+    return json({ ok: true });
+  }
+  if (post && path === "/api/my/crew/test") {
+    const r = await env.DB.prepare("SELECT discord_hook FROM members WHERE code = ?").bind(code).first();
+    if (!r.discord_hook) return err("Save your Discord webhook first.");
+    const ok = await postDiscord(r.discord_hook, { embeds: [{ title: "Test from the Interline Bridge", color: 0xB5873A,
+      description: `New interline freight at ${m.name}'s gateways will be posted here. Pilots claim it at ${url.origin}/crew/${code}` }] });
+    return ok ? json({ ok: true }) : err("Discord didn't accept the message. Check the webhook address in your Discord channel settings.", 502);
+  }
   if (post && path === "/api/my/password") {
     const b = (await readJson(request)) || {};
     const a = await env.DB.prepare("SELECT pass_hash FROM accounts WHERE id = ?").bind(me.account.id).first();
@@ -648,21 +693,170 @@ async function staffRoutes(request, env, url, path) {
   return err("Not found.", 404);
 }
 
+// ------------------------------------------------------------ networks, crew page, alerts, give-back
+const DIGEST_HOURS = 6;
+const DISCORD_HOOK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d{5,25}\/[A-Za-z0-9_-]{20,100}$/;
+const parseNet = (t) => { try { const n = JSON.parse(t || "{}"); return n && typeof n.gateways === "object" && n.gateways ? n : { gateways: {} }; } catch { return { gateways: {} }; } };
+const crewHash = (code, member) => sha256hex(`crew:${member}:${String(code || "").trim().toLowerCase()}`);
+
+function cleanNetwork(raw) {
+  const gws = raw && typeof raw.gateways === "object" && raw.gateways ? raw.gateways : null;
+  if (!gws) return { error: "Send {gateways: {PANC: [\"PALJ\", ...]}}." };
+  const out = {};
+  for (const [g0, list] of Object.entries(gws).slice(0, 20)) {
+    const g = clip(g0, 4).toUpperCase();
+    if (!ICAO.test(g)) return { error: `${g0} isn't an airport code.` };
+    const dests = [...new Set((Array.isArray(list) ? list : String(list || "").split(/[\s,;]+/)).map((d) => clip(d, 4).toUpperCase()).filter(Boolean))];
+    const bad = dests.find((d) => !ICAO.test(d));
+    if (bad) return { error: `${bad} isn't an airport code.` };
+    out[g] = dests.filter((d) => d !== g).slice(0, 300);
+  }
+  return { network: { gateways: out } };
+}
+
+// Members whose network starts at this gateway (and, when they list destinations, flies on to dest)
+async function watchers(env, gateway, fromVa) {
+  const { results } = await env.DB.prepare("SELECT code, name, network, discord_hook, alert_mode FROM members WHERE active = 1 AND code != ?").bind(fromVa).all();
+  return results.filter((m) => gateway in parseNet(m.network).gateways);
+}
+
+async function postDiscord(hook, payload) {
+  if (!DISCORD_HOOK.test(hook || "")) return false;
+  try {
+    const r = await fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "Interline Bridge", ...payload }) });
+    return r.ok;
+  } catch { return false; }
+}
+const pieceLine = (x) => `**${x.description}** · ${x.gateway} → ${x.dest}${x.dest_name ? ` (${x.dest_name})` : ""} · ${x.lb ? `${x.lb.toLocaleString("en-US")} lb` : "light"}${x.note ? ` · ${x.note}` : ""}`;
+
+async function alertNew(env, fromVa, ids, origin = "https://bridge.pac-va.com") {
+  const marks = ids.map(() => "?").join(",");
+  const { results: pcs } = await env.DB.prepare(`SELECT * FROM shipments WHERE id IN (${marks})`).bind(...ids).all();
+  const byGw = {};
+  for (const x of pcs) (byGw[x.gateway] ||= []).push(x);
+  const from = await env.DB.prepare("SELECT name FROM members WHERE code = ?").bind(fromVa).first();
+  for (const [gw, list] of Object.entries(byGw)) {
+    for (const m of await watchers(env, gw, fromVa)) {
+      if (m.alert_mode !== "each" || !m.discord_hook) continue;
+      const dests = parseNet(m.network).gateways[gw];
+      const mine = dests && dests.length ? list.filter((x) => dests.includes(x.dest)) : list;
+      if (!mine.length) continue;
+      await postDiscord(m.discord_hook, { embeds: [{ title: `New interline freight at ${gw}`, color: 0xB5873A,
+        description: mine.slice(0, 10).map(pieceLine).join("\n") + (mine.length > 10 ? `\n…and ${mine.length - 10} more` : ""),
+        footer: { text: `Left by ${from ? from.name : fromVa}${mine[0].arrived_flight ? ` on ${mine[0].arrived_flight}` : ""}` },
+        url: `${origin}/crew/${m.code}` }], content: `Claim it: ${origin}/crew/${m.code}` });
+    }
+  }
+}
+
+async function crewData(env, code) {
+  const m = await env.DB.prepare("SELECT code, name, site, network, crew_hash, giveback_hours FROM members WHERE code = ? AND active = 1").bind(code).first();
+  if (!m) return null;
+  const gws = parseNet(m.network).gateways;
+  const list = Object.keys(gws);
+  const { results } = await env.DB.prepare(`SELECT id, from_va, gateway, dest, dest_name, description, lb, pcs, shc, note, arrived_flight, handed_at, status,
+                                            carrier_va, carrier_pilot, claimed_at FROM shipments WHERE handed_at >= ? AND from_va != ?
+                                            AND (status = 'waiting' OR (status = 'claimed' AND carrier_va = ?))
+                                            ${list.length ? `AND gateway IN (${list.map(() => "?").join(",")})` : ""} ORDER BY handed_at LIMIT 200`)
+    .bind(daysAgo(WAIT_DAYS), code, code, ...list).all();
+  const fits = (x) => !gws[x.gateway] || !gws[x.gateway].length || gws[x.gateway].includes(x.dest);
+  return { member: { code: m.code, name: m.name, site: m.site }, gateways: gws, crew_ready: !!m.crew_hash, giveback_hours: m.giveback_hours || 0,
+    waiting: results.filter((x) => x.status === "waiting" && fits(x)).map((x) => ({ ...row(x), carrier_pilot: undefined, carrier_va: undefined })),
+    taken: results.filter((x) => x.status === "claimed").map((x) => ({ id: x.id, description: x.description, gateway: x.gateway, dest: x.dest,
+      pilot: x.carrier_pilot, claimed_at: x.claimed_at, due: m.giveback_hours ? new Date(Date.parse(x.claimed_at) + m.giveback_hours * 3600e3).toISOString() : "" })) };
+}
+
+async function crewAction(request, env, code, id, action) {
+  if (await tooManyLogins(env, request)) return err("Too many wrong crew codes. Wait 15 minutes and try again.", 429);
+  const b = (await readJson(request)) || {};
+  const pilot = clip(b.pilot, 20).toUpperCase();
+  if (!/^[A-Z0-9_-]{2,20}$/.test(pilot)) return err("Enter your pilot ID, like ARC0012.");
+  const m = await env.DB.prepare("SELECT code, crew_hash, network FROM members WHERE code = ? AND active = 1").bind(code).first();
+  if (!m || !m.crew_hash) return err("This airline hasn't set a crew code yet. Ask your airline's staff.", 404);
+  if (!safeEqual(await crewHash(b.code, code), m.crew_hash)) { await failedLogin(env, request); return err("That crew code isn't right.", 403); }
+  const s = await env.DB.prepare("SELECT * FROM shipments WHERE id = ?").bind(id).first();
+  if (!s) return err("No such shipment.", 404);
+  const t = now();
+  if (action === "claim") {
+    if (s.from_va === code) return err("This is your own airline's shipment; another member flies it onward.", 409);
+    const gws = parseNet(m.network).gateways;
+    if (Object.keys(gws).length && !(s.gateway in gws)) return err(`${s.gateway} isn't one of your airline's gateways.`, 409);
+    const r = await env.DB.prepare(`UPDATE shipments SET status='claimed', carrier_va=?, carrier_pilot=?, carrier_flight='', claimed_at=?, updated=?
+                                    WHERE id=? AND status='waiting'`).bind(code, pilot, t, t, id).run();
+    if (!r.meta.changes) return err("Someone just took it. Pick another one.", 409);
+    await event(env, id, code, "claimed", `${pilot} (crew page)`);
+  } else {
+    if (s.status !== "claimed" || s.carrier_va !== code || s.carrier_pilot !== pilot) return err("It isn't held for you.", 409);
+    await env.DB.prepare(`UPDATE shipments SET status='waiting', carrier_va='', carrier_pilot='', carrier_flight='', claimed_at='', updated=? WHERE id=?`).bind(t, id).run();
+    await event(env, id, code, "released", `${pilot} (crew page)`);
+  }
+  return one(id, env);
+}
+
+async function networks(env) {
+  const { results } = await env.DB.prepare("SELECT code, name, site, network FROM members WHERE active = 1 ORDER BY created").all();
+  return json({ members: results.map((m) => ({ code: m.code, name: m.name, site: m.site, gateways: parseNet(m.network).gateways }))
+    .filter((m) => Object.keys(m.gateways).length), generated: now() }, 200, { "access-control-allow-origin": "*" });
+}
+
+// The hourly job: digests for airlines that asked for them, and the give-back of pieces held too long
+async function hourly(env) {
+  const { results: ms } = await env.DB.prepare("SELECT code, name, network, discord_hook, alert_mode, giveback_hours, digest_at FROM members WHERE active = 1").all();
+  let released = 0, digests = 0;
+  for (const m of ms) {
+    if (m.giveback_hours > 0) {
+      const cut = new Date(Date.now() - m.giveback_hours * 3600e3).toISOString().replace(/\.\d{3}Z$/, "Z");
+      const { results: old } = await env.DB.prepare("SELECT id, carrier_pilot FROM shipments WHERE status = 'claimed' AND carrier_va = ? AND claimed_at < ?").bind(m.code, cut).all();
+      for (const x of old) {
+        const r = await env.DB.prepare(`UPDATE shipments SET status='waiting', carrier_va='', carrier_pilot='', carrier_flight='', claimed_at='', updated=?
+                                        WHERE id=? AND status='claimed' AND carrier_va=?`).bind(now(), x.id, m.code).run();
+        if (r.meta.changes) { released++; await event(env, x.id, m.code, "released", `Not delivered within ${m.giveback_hours} h${x.carrier_pilot ? ` (${x.carrier_pilot})` : ""}`); }
+      }
+    }
+    if (m.alert_mode === "digest" && m.discord_hook && (!m.digest_at || Date.parse(m.digest_at) < Date.now() - DIGEST_HOURS * 3600e3 + 60e3)) {
+      const gws = parseNet(m.network).gateways, list = Object.keys(gws);
+      if (!list.length) continue;
+      const since = m.digest_at || daysAgo(1);
+      const { results: fresh } = await env.DB.prepare(`SELECT * FROM shipments WHERE status = 'waiting' AND from_va != ? AND handed_at > ?
+                                                       AND gateway IN (${list.map(() => "?").join(",")}) ORDER BY handed_at`).bind(m.code, since, ...list).all();
+      const mine = fresh.filter((x) => !gws[x.gateway].length || gws[x.gateway].includes(x.dest));
+      await env.DB.prepare("UPDATE members SET digest_at = ? WHERE code = ?").bind(now(), m.code).run();
+      if (!mine.length) continue;
+      digests++;
+      await postDiscord(m.discord_hook, { embeds: [{ title: `${mine.length} new interline ${mine.length === 1 ? "piece" : "pieces"} at your gateways`, color: 0xB5873A,
+        description: mine.slice(0, 15).map(pieceLine).join("\n") + (mine.length > 15 ? `\n…and ${mine.length - 15} more` : ""),
+        url: `https://bridge.pac-va.com/crew/${m.code}` }], content: `Claim: https://bridge.pac-va.com/crew/${m.code}` });
+    }
+  }
+  return { released, digests };
+}
+
 // ------------------------------------------------------------ router
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(hourly(env));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     if (!path.startsWith("/api/")) {
       if (!env.ASSETS) return new Response("Not found", { status: 404 });
       // the web app: sign-in, invite links, the airline's pages and staff pages are all /app.html
-      if (path === "/app" || path === "/staff" || path === "/signin" || path.startsWith("/join/") || path.startsWith("/app/"))
+      if (path === "/app" || path === "/staff" || path === "/signin" || path.startsWith("/join/") || path.startsWith("/app/") || path.startsWith("/crew/"))
         // ask for "/app", not "/app.html": Cloudflare redirects .html addresses to the bare name, which would lose /staff
         return env.ASSETS.fetch(new Request(new URL("/app", url), request));
       return env.ASSETS.fetch(request);
     }
     try {
       if (path === "/api/ping") return json({ ok: true, bridge: "Interline Bridge", time: now() });
+      if (path === "/api/public/networks") return networks(env);
+      const pc = path.match(/^\/api\/public\/crew\/([A-Z0-9]{2,6})$/);
+      if (pc) {
+        const d = await crewData(env, pc[1]);
+        return d ? json(d, 200, { "access-control-allow-origin": "*" }) : err("No such airline.", 404);
+      }
+      const ca = path.match(/^\/api\/crew\/([A-Z0-9]{2,6})\/(claim|release)\/([A-Za-z0-9_.-]{1,48})$/);
+      if (ca) return request.method === "POST" && browserCall(request) ? crewAction(request, env, ca[1], ca[3], ca[2]) : err("Not found.", 404);
       if (path === "/api/public/board") {
         if (request.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*" } });
         return board(env);
@@ -687,6 +881,15 @@ export default {
       const get = request.method === "GET", post = request.method === "POST";
       if (get && path === "/api/v1/me") return json({ member: me });
       if (post && path === "/api/v1/shipments") return handOver(request, env, me);
+      if (path === "/api/v1/network") {
+        if (get) return json({ network: parseNet((await env.DB.prepare("SELECT network FROM members WHERE code = ?").bind(me.code).first()).network) });
+        if (post) {
+          const c = cleanNetwork(await readJson(request));
+          if (c.error) return err(c.error);
+          await env.DB.prepare("UPDATE members SET network = ? WHERE code = ?").bind(JSON.stringify(c.network), me.code).run();
+          return json({ ok: true, network: c.network });
+        }
+      }
       if (get && path === "/api/v1/shipments/waiting") return waiting(url, env, me);
       if (get && path === "/api/v1/shipments/carrying") return carrying(env, me);
       if (get && path === "/api/v1/shipments/sent") return sent(url, env, me);

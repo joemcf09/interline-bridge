@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connect your airline</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+:root{--ink:#16222E;--navy:#0E2A47;--navy-900:#091D33;--gold:#B5873A;--gold-700:#7B6230;--line:#E4E7EC;--mist:#F5F6F8;--muted:#5B6673;--ok:#1F7A4D;--ok-wash:#E5F4EC;--held:#1D4E89;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;background:var(--mist);color:var(--ink);font:15px/1.6 Inter,system-ui,sans-serif}
+.bar{background:var(--navy-900);color:#fff;min-height:56px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left))}
+.bar a{color:#fff;text-decoration:none}.bar b{letter-spacing:.09em}.bar .sub{color:#C9D3DE;font-size:13px;border-left:1px solid #2B4361;padding-left:12px}.bar .r{margin-left:auto;font-size:13px}
+main{max-width:1120px;margin:0 auto;padding:24px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
+h1,h2{font-family:Spectral,Georgia,serif;color:var(--navy);margin:0;line-height:1.2;text-wrap:balance}h1{font-size:32px}h2{font-size:20px}
+.lead{color:var(--muted);max-width:72ch;margin:6px 0 20px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}@media(max-width:820px){.three{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid var(--line);border-top:3px solid var(--gold);padding:18px 20px;min-width:0}
+.k{font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.tabs button{border:1.5px solid var(--navy);background:#fff;color:var(--navy);font:600 13px Inter,sans-serif;padding:6px 12px;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--navy);color:#fff}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:22px}@media(max-width:820px){.two{grid-template-columns:1fr}}
+ol{padding-left:20px;line-height:1.75;margin:8px 0 0}.st{font:600 11px Inter;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;display:inline-block;margin:0 6px 6px 0}
+.ok{background:var(--ok-wash);color:var(--ok)}.off{background:#EEF0F3;color:var(--muted)}.wait{background:#FBF1DC;color:#8A5A00}
+.note{background:var(--mist);border:1px solid var(--line);padding:14px;font-size:14px}code{font:13px ui-monospace,Menlo,Consolas,monospace;background:var(--mist);padding:1px 4px}
+a{color:var(--navy)}
+</style>
+</head>
+<body>
+<header class="bar"><a href="/"><b>INTERLINE</b></a><span class="sub">Bridge · Connect your airline</span><a class="r" href="/signin">Member sign-in</a></header>
+<main>
+  <h1>Connect your airline</h1>
+  <p class="lead">One Bridge, three ways in. Start with the one that fits today and move up any time. Every way uses the same freight, so members on different systems still fly each other's cargo.</p>
+  <div class="three">
+    <div class="card"><div class="k" style="color:var(--gold-700)">1 · Manual</div><h2>Pilots claim on the Bridge</h2><p style="margin:6px 0 0;color:var(--muted);font-size:14px">Pilots claim freight on your crew page with your crew code, fly it as a charter in your own system, and someone presses Delivered on the Bridge.</p><p style="margin:10px 0 0;font-size:13.5px"><b>Setup:</b> 5 minutes · <b>Works with:</b> any system</p></div>
+    <div class="card" style="border-top-color:var(--held)"><div class="k" style="color:var(--held)">2 · Webhook</div><h2>Delivered when you land</h2><p style="margin:6px 0 0;color:var(--muted);font-size:14px">The same, plus your system tells the Bridge when a flight lands, so claimed freight is delivered automatically.</p><p style="margin:10px 0 0;font-size:13.5px"><b>Setup:</b> 10 minutes · <b>Works with:</b> systems that post Discord-style alerts</p></div>
+    <div class="card" style="border-top-color:var(--ok)"><div class="k" style="color:var(--ok)">3 · API</div><h2>Freight on your own job board</h2><p style="margin:6px 0 0;color:var(--muted);font-size:14px">Your own site lists interline freight with your flights, claims it when a pilot books, delivers it when the report is accepted.</p><p style="margin:10px 0 0;font-size:13.5px"><b>Setup:</b> a developer · <b>Works with:</b> your own code, or a plugin · <a href="/api-guide.html">API guide</a></p></div>
+  </div>
+
+  <div class="card" style="border-top-color:var(--navy);margin-top:18px">
+    <h2>Steps for your system</h2>
+    <div class="tabs" role="group" aria-label="Your VA system" id="tabs"></div>
+    <div id="steps"></div>
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <h2>Every airline starts here</h2>
+    <ol>
+      <li>Open the invite link Interline staff sent you and make your account.</li>
+      <li>On <b>Connection › Your network and crew</b>: add your gateways and the airports you fly on to from each. Other members, PAC included, send freight for those airports to your gateways.</li>
+      <li>Set a <b>crew code</b> and share it, with your crew page link, with your pilots.</li>
+      <li>Optional: paste a Discord webhook from your own server so new freight is posted to your pilots, and put the freight list on your website with the one-line code on the same page.</li>
+    </ol>
+  </div>
+</main>
+<script>
+"use strict";
+const P = {
+  nexus: { name: "Nexus", have: ["Manual", "Webhook"], not: "API: needs a Nexus mod", steps: [
+    "Do the four steps under “Every airline starts here” below.",
+    "In Nexus, add the free <b>Discord alerts</b> mod. On <b>ACARS Landed</b>, paste your Bridge webhook address (Connection › Webhook address) into <b>Webhook Override</b>, then press <b>Save Event</b>.",
+    "Fly one leg. On the Bridge's Connection page, check that the landing shows under “Last messages” with the right airports, then switch on <b>Deliver automatically</b>.",
+    "Let your pilots book their own charters in Nexus, so they can fly a claimed piece without staff."],
+    note: "Arctic Air and Pacific Northwest Cargo run Nexus and are testing this now. The “Send Event Test” button may go to your main Discord webhook instead of the override; a real landing is the true test." },
+  own: { name: "Own site", have: ["Manual", "Webhook", "API"], steps: [
+    "Do the four steps under “Every airline starts here” below.",
+    "On Connection, create your <b>API key</b> and keep it on your server.",
+    "Follow the <a href=\"/api-guide.html\">API guide</a>: list <code>waiting</code> freight at your gateways on your job board, <code>claim</code> it when a pilot books, <code>deliver</code> it when the report is accepted.",
+    "Handing freight to other members? Send it with <code>POST /api/v1/shipments</code> when your flight lands at a gateway."],
+    note: "Pagani Air Cargo and Pagani Remote Aviation run this way." },
+  other: { name: "Other", have: ["Manual"], steps: [
+    "Do the four steps under “Every airline starts here” below. That's all you need: your pilots claim on your crew page, and someone presses Delivered.",
+    "If your system can post Discord webhooks on a landing, try your Bridge webhook address there (see the Nexus steps for how it works)."],
+    note: "Tell Interline staff which system you use. We'll test it with you and add its own steps here." },
+};
+const UNTESTED = ["phpVMS", "vAMSYS", "newsky", "VA Base", "FsHub"];
+const keys = ["nexus", ...UNTESTED.map((n) => "x-" + n), "own", "other"];
+let pick = "nexus";
+function draw() {
+  document.getElementById("tabs").innerHTML = keys.map((k) => `<button type="button" data-k="${k}" aria-pressed="${k === pick}">${k.startsWith("x-") ? k.slice(2) : P[k].name}</button>`).join("");
+  document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => { pick = b.dataset.k; draw(); });
+  const p = pick.startsWith("x-") ? { name: pick.slice(2), have: ["Manual"], steps: P.other.steps, note: `We haven't tested ${pick.slice(2)} with a member yet. Manual works today with any system. If you run ${pick.slice(2)}, tell Interline staff: we'll test its webhooks with you and write its steps here.` } : P[pick];
+  document.getElementById("steps").innerHTML = `<div class="two"><div>${p.have.map((h) => `<span class="st ok">${h} ✓</span>`).join("")}${p.not ? `<span class="st off">${p.not}</span>` : ""}${pick.startsWith("x-") ? `<span class="st wait">Not tested yet</span>` : ""}
+    <ol>${p.steps.map((s) => `<li>${s}</li>`).join("")}</ol></div><div class="note"><div class="k" style="color:var(--muted)">Notes</div><p style="margin:4px 0 0">${p.note}</p></div></div>`;
+}
+draw();
+</script>
+</body>
+</html>
