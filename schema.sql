@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS members (
   crew_hash TEXT DEFAULT '',        -- the crew code pilots claim with (hashed)
   discord_hook TEXT DEFAULT '',     -- the airline's own Discord webhook for new-freight alerts
   alert_mode TEXT DEFAULT 'each',   -- each | digest (every 6 hours) | off
+  auto_freight INTEGER DEFAULT 0,  -- make freight for other members when this member's webhook reports a landing at their gateway
   giveback_hours INTEGER DEFAULT 0, -- a claimed piece not delivered in this many hours goes back on the board (0: never)
   digest_at TEXT DEFAULT ''         -- when the last digest went out
 );

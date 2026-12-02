@@ -351,6 +351,8 @@ async function crewCard() {
         <div class="row" style="margin-top:4px">
           <div class="field"><label class="lbl" for="cc">Crew code ${c.crew_code_set ? "(set: type a new one to change it)" : "(pilots claim with this)"}</label><input id="cc" placeholder="${c.crew_code_set ? "••••••••" : "at least 6 characters"}" autocomplete="off"></div>
           <div class="field" style="max-width:190px"><label class="lbl" for="gb">Give back if not delivered in</label><select id="gb">${[[0, "Never"], [24, "24 hours"], [48, "48 hours"], [72, "72 hours"], [120, "5 days"], [168, "7 days"]].map(([v, l]) => `<option value="${v}" ${(c.giveback_hours || (c.crew_code_set ? 0 : 72)) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+        <label class="row" style="margin-top:12px;align-items:flex-start;gap:8px;font-size:14px"><input type="checkbox" id="af" ${c.auto_freight ? "checked" : ""} style="margin-top:3px">
+          <span><b>Make freight automatically when our flights land</b><br><span class="muted small">When your webhook reports one of your flights landing at another member's gateway, the Bridge hands over freight for the airports they fly on to, as if your pilot brought it. No cargo system needed on your side.${c.hook_set ? "" : " Set up your webhook on the Connection page first."}</span></span></label>
         <div class="field"><label class="lbl" for="dh">Discord webhook for freight alerts (from your own server)</label><input id="dh" placeholder="${esc(c.discord_hint || "https://discord.com/api/webhooks/…")}" autocomplete="off"></div>
         <div class="field" style="max-width:260px"><label class="lbl" for="am">Alerts</label><select id="am"><option value="each" ${c.alert_mode === "each" ? "selected" : ""}>Every new piece</option><option value="digest" ${c.alert_mode === "digest" ? "selected" : ""}>A summary every 6 hours</option><option value="off" ${c.alert_mode === "off" ? "selected" : ""}>Off</option></select></div>
         <div class="row" style="margin-top:14px"><button class="btn" type="submit">Save</button>${c.discord_set ? `<button class="btn ghost" type="button" id="testAlert">Send a test alert</button>` : ""}${c.discord_set ? `<button class="linkbtn" type="button" id="rmHook">Remove webhook</button>` : ""}</div>
@@ -370,7 +372,7 @@ async function crewCard() {
     e.preventDefault(); $("#cerr").textContent = "";
     const gateways = {};
     rows.querySelectorAll(".gwrow").forEach((r) => { const g = r.querySelector("[data-g]").value.trim().toUpperCase(); if (g) gateways[g] = r.querySelector("[data-d]").value; });
-    const body = { network: { gateways }, alert_mode: $("#am").value, giveback_hours: Number($("#gb").value) };
+    const body = { network: { gateways }, alert_mode: $("#am").value, giveback_hours: Number($("#gb").value), auto_freight: $("#af").checked };
     if ($("#cc").value.trim()) body.crew_code = $("#cc").value.trim();
     if ($("#dh").value.trim()) body.discord_webhook = $("#dh").value.trim();
     try { await api("/api/my/crew", body); toast("Saved."); crewCard(); } catch (err) { $("#cerr").textContent = err.message; }

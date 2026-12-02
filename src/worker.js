@@ -18,7 +18,9 @@
 //   POST /api/webhooks/<CODE>/<hook token>       a Discord webhook message (JSON or multipart payload_json).
 //        The flight in it is read (landed / filed / started, flight number, departure, arrival). If it landed at
 //        the destination of a shipment that member has claimed, that shipment is a match; with hook_auto on, a
-//        match is delivered. Answers like Discord does (204, or 200 with ?wait=true).
+//        match is delivered. With auto_freight on, a landing at another member's gateway also makes freight for the
+//        airports that member flies on to (so VAs without their own cargo system still hand freight over).
+//        Answers like Discord does (204, or 200 with ?wait=true).
 // Accounts (cookie session; the web app at /app uses these):
 //   POST /api/auth/login {email, password}      an airline contact signs in
 //   POST /api/auth/staff {key}                  Interline staff sign in with the admin key
@@ -282,7 +284,7 @@ async function hookMessage(request) {
 }
 
 async function webhook(request, env, url, code, token) {
-  const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto FROM members WHERE code = ? AND active = 1").bind(code).first();
+  const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto, auto_freight FROM members WHERE code = ? AND active = 1").bind(code).first();
   if (!who || !who.hook_hash || !safeEqual(who.hook_hash, await sha256hex(token))) return err("Unknown webhook.", 404);
   if (Number(request.headers.get("content-length") || 0) > HOOK_MAX) return err("Message too large.", 413);
   const got = await hookMessage(request);
@@ -305,11 +307,51 @@ async function webhook(request, env, url, code, token) {
       if (r.meta.changes) { delivered.push(id); await event(env, id, code, "delivered", `${f.flight || "Flight"} landed ${f.arr} (webhook)`); }
     }
   }
+  if (who.auto_freight && f.arr && (f.kind === "landed" || f.kind === "filed")) {
+    try { await autoFreight(env, code, f); } catch { /* freight making never breaks a delivery */ }
+  }
   await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw) VALUES (?,?,?,?,?,?,?,?,?)`)
     .bind(code, now(), f.kind, f.flight, f.dep, f.arr, JSON.stringify(delivered), JSON.stringify(matches), got.raw).run();
   // answer like Discord: 204, or the "message" with ?wait=true
   if (url.searchParams.get("wait") === "true") return json({ id: String(Date.now()), type: 0, content: "", channel_id: "interline-bridge" });
   return new Response(null, { status: 204 });
+}
+
+// Automatic freight. A landing at another member's gateway makes one piece for each member that flies on from there to
+// airports it names (a member that names none gets nothing: the Bridge never guesses its routes). The same flight
+// reported twice (landed, then filed) makes the same pieces once.
+const AUTO_CARGO = [["Store restock: dry goods", 120, 900], ["Mail and parcels", 60, 600], ["Medical supplies", 40, 300, "PIL"],
+  ["Spare parts", 50, 700], ["Fresh produce", 150, 800, "PER"], ["Tools and hardware", 80, 650], ["Clinic supplies", 30, 250, "PIL"],
+  ["Electronics", 40, 400], ["Construction fittings", 200, 1200], ["School supplies", 60, 400]];
+async function autoFreight(env, code, f) {
+  const day = now().slice(0, 10);
+  const seed = await sha256hex(`auto:${code}:${f.flight || ""}:${f.dep || ""}:${f.arr}:${day}`);
+  let n = 0;
+  const pick = (max) => parseInt(seed.slice((n++ * 4) % 56, (n * 4) % 56 || 56), 16) % max;
+  const pieces = [];
+  for (const m of (await watchers(env, f.arr, code)).slice(0, 4)) {
+    const dests = (parseNet(m.network).gateways[f.arr] || []).filter((d) => d !== f.arr);
+    if (!dests.length) continue;
+    const [what, lo, hi, shc] = AUTO_CARGO[pick(AUTO_CARGO.length)];
+    const ref = `AF${seed.slice(0, 10).toUpperCase()}${m.code}`;
+    pieces.push({ ref, gateway: f.arr, dest: dests[pick(dests.length)], description: what, lb: Math.round((lo + pick(hi - lo + 1)) / 5) * 5,
+      pcs: 1 + pick(8), shc: shc ? [shc] : [], arrived_flight: f.flight, note: "" });
+  }
+  const added = [];
+  for (const raw of pieces) {
+    const c = cleanPiece(raw, { code });
+    if (c.error) continue;
+    const p = c.piece, t = now();
+    if (await env.DB.prepare("SELECT id FROM shipments WHERE id = ?").bind(p.id).first()) continue;
+    await env.DB.prepare(`INSERT INTO shipments (id, from_va, ref, gateway, dest, dest_name, description, lb, pcs, shc, shipper,
+                          consignee, note, arrived_flight, handed_at, status, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting',?)`)
+      .bind(p.id, p.from_va, p.ref, p.gateway, p.dest, p.dest_name, p.description, p.lb, p.pcs, p.shc, p.shipper, p.consignee,
+        p.note, p.arrived_flight, t, t).run();
+    await event(env, p.id, code, "handed", `${f.flight || "Flight"} landed ${f.arr} (automatic freight)`);
+    added.push(p.id);
+  }
+  if (added.length) { try { await alertNew(env, code, added); } catch { /* alerts never block */ } }
+  return added;
 }
 
 // ------------------------------------------------------------ public board
@@ -586,8 +628,9 @@ async function myRoutes(request, env, url, path, me) {
     return json({ ok: true });
   }
   if (get && path === "/api/my/crew") {
-    const r = await env.DB.prepare("SELECT network, crew_hash, discord_hook, alert_mode, giveback_hours FROM members WHERE code = ?").bind(code).first();
+    const r = await env.DB.prepare("SELECT network, crew_hash, discord_hook, alert_mode, giveback_hours, auto_freight, hook_hash FROM members WHERE code = ?").bind(code).first();
     return json({ network: parseNet(r.network), crew_code_set: !!r.crew_hash, discord_set: !!r.discord_hook,
+      auto_freight: !!r.auto_freight, hook_set: !!r.hook_hash,
       discord_hint: r.discord_hook ? r.discord_hook.replace(/\/[A-Za-z0-9_-]{20,100}$/, "/••••") : "", alert_mode: r.alert_mode || "each",
       giveback_hours: r.giveback_hours || 0, crew_url: `${url.origin}/crew/${code}` });
   }
@@ -607,6 +650,7 @@ async function myRoutes(request, env, url, path, me) {
       if (h && !DISCORD_HOOK.test(h)) return err("That isn't a Discord webhook address (it starts https://discord.com/api/webhooks/).");
       await env.DB.prepare("UPDATE members SET discord_hook = ? WHERE code = ?").bind(h, code).run();
     }
+    if (typeof b.auto_freight === "boolean") await env.DB.prepare("UPDATE members SET auto_freight = ? WHERE code = ?").bind(b.auto_freight ? 1 : 0, code).run();
     if (["each", "digest", "off"].includes(b.alert_mode)) await env.DB.prepare("UPDATE members SET alert_mode = ? WHERE code = ?").bind(b.alert_mode, code).run();
     if (b.giveback_hours !== undefined) {
       const h = Math.round(Number(b.giveback_hours));
