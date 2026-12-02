@@ -388,6 +388,32 @@ assert.equal((await PAC.post('/api/v1/network', { gateways: { KCVG: [], PANC: []
 assert.deepEqual((await PAC.get('/api/v1/network')).data.network.gateways, { KCVG: [], PANC: [] });
 assert.ok((await call('GET', '/api/public/networks')).data.members.some((m) => m.code === 'PAC' && 'KCVG' in m.gateways));
 assert.equal((await PAC.post('/api/v1/network', { gateways: { 'X!': [] } })).status, 400);
+// automatic freight: PNW (no cargo system of its own) lands at Anchorage, ARC's gateway, and freight appears for ARC
+const pnwHook = new URL(hookR.data.hook_url).pathname;
+const landing = (flight, dep, arr, word = 'landed') => worker.fetch(new Request('https://bridge.test' + pnwHook, { method: 'POST',
+  headers: { 'content-type': 'application/json' }, body: JSON.stringify({ embeds: [{ title: `${flight} ${word}`, fields: [{ name: 'Departure', value: dep }, { name: 'Arrival', value: arr }] }] }) }), env);
+const pnwFreight = () => db.prepare("SELECT * FROM shipments WHERE from_va = 'PNW' AND id LIKE 'PNW-AF%'").all();
+await landing('PNW210', 'KSEA', 'PANC');
+assert.equal(pnwFreight().length, 0, 'off by default');
+assert.equal((await web('POST', '/api/my/crew', { auto_freight: true }, 'eddie')).status, 200);
+assert.equal((await web('GET', '/api/my/crew', undefined, 'eddie')).data.auto_freight, true);
+assert.equal((await landing('PNW210', 'KSEA', 'PANC')).status, 204);
+let af = pnwFreight();
+assert.equal(af.length, 1, 'one piece, for ARC (PAC names no airports at PANC, so it gets nothing)');
+assert.ok(['PAYA', 'PALJ', 'PAGA'].includes(af[0].dest) && af[0].gateway === 'PANC' && af[0].status === 'waiting' && af[0].arrived_flight === 'PNW210', JSON.stringify(af[0]));
+assert.ok(af[0].lb > 0 && af[0].description, 'a real description and weight');
+await landing('PNW210', 'KSEA', 'PANC', 'PIREP filed');
+assert.equal(pnwFreight().length, 1, 'the same flight reported twice makes it once');
+assert.ok((await call('GET', '/api/public/crew/ARC')).data.waiting.some((x) => x.id === af[0].id), 'ARC\'s pilots see it on their crew page');
+assert.match((await PNW.get(`/api/v1/shipments/${af[0].id}`)).data.history[0].detail, /PNW210 landed PANC \(automatic freight\)/);
+await landing('PNW211', 'PANC', 'KSEA');
+assert.equal(pnwFreight().length, 1, 'nobody flies on from Seattle: nothing made');
+await landing('PNW212', 'KSEA', 'PANC', 'departed');
+assert.equal(pnwFreight().length, 1, 'only landings make freight');
+await web('POST', '/api/my/crew', { auto_freight: false }, 'eddie');
+await landing('PNW213', 'KSEA', 'PANC');
+assert.equal(pnwFreight().length, 1, 'switched off: nothing');
+
 globalThis.fetch = realFetch;
 for (const pth of ['/crew/ARC']) {
   const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });
