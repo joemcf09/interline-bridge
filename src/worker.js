@@ -876,8 +876,9 @@ async function crewAction(request, env, code, id, action) {
 
 async function networks(env) {
   const { results } = await env.DB.prepare("SELECT code, name, site, network FROM members WHERE active = 1 ORDER BY created").all();
-  return json({ members: results.map((m) => ({ code: m.code, name: m.name, site: m.site, gateways: parseNet(m.network).gateways }))
-    .filter((m) => Object.keys(m.gateways).length), generated: now() }, 200, { "access-control-allow-origin": "*" });
+  // every active member, with or without a network yet, so members' own pages can show who still has to list theirs
+  return json({ members: results.map((m) => ({ code: m.code, name: m.name, site: m.site, gateways: parseNet(m.network).gateways })),
+    generated: now() }, 200, { "access-control-allow-origin": "*" });
 }
 
 // The hourly job: digests for airlines that asked for them, and the give-back of pieces held too long

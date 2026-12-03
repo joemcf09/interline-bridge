@@ -340,6 +340,7 @@ assert.equal(posted.at(-1).url, HOOK);
 // the public networks list (PAC reads it)
 const nets = (await call('GET', '/api/public/networks')).data;
 assert.deepEqual(nets.members.find((m) => m.code === 'ARC').gateways.PANC, ['PAYA', 'PALJ', 'PAGA']);
+assert.ok(nets.members.every((m) => m.gateways && typeof m.gateways === 'object'), 'members without a network are listed too, with no gateways');
 
 // PAC hands over freight: one piece ARC flies to, one it doesn't, one at a gateway it doesn't use
 posted.length = 0;
