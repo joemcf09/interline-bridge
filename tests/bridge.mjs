@@ -414,6 +414,22 @@ await web('POST', '/api/my/crew', { auto_freight: false }, 'eddie');
 await landing('PNW213', 'KSEA', 'PANC');
 assert.equal(pnwFreight().length, 1, 'switched off: nothing');
 
+// FSHub's own webhook format ("raw" delivery): flight.arrived reads as a landing, flight.departed doesn't make freight
+const fshub = (type, data) => worker.fetch(new Request('https://bridge.test' + pnwHook, { method: 'POST',
+  headers: { 'content-type': 'application/json' }, body: JSON.stringify({ _variant: '1.0', _type: type, _sent: 1, _data: data }) }), env);
+await web('POST', '/api/my/crew', { auto_freight: true }, 'eddie');
+assert.equal((await fshub('flight.departed', { plan: { flight_no: 'PNW300', departure: 'KSEA', arrival: 'PANC' }, airport: { icao: 'KSEA' } })).status, 204);
+assert.equal(pnwFreight().length, 1, 'FSHub take-off: nothing made');
+assert.equal((await fshub('flight.arrived', { plan: { flight_no: 'PNW300', departure: 'KSEA', arrival: 'PANC' }, airport: { icao: 'PANC' }, landing_rate: -125 })).status, 204);
+assert.equal(pnwFreight().length, 2, 'FSHub landing at a member gateway makes freight');
+assert.ok(pnwFreight().some((x) => x.arrived_flight === 'PNW300' && x.gateway === 'PANC'));
+await fshub('flight.completed', { plan: { callsign: 'PNW300', icao_dep: 'KSEA', icao_arr: 'PANC' }, geo: 'x'.repeat(200000) });
+assert.equal(pnwFreight().length, 2, 'the full flight report for the same flight, big as it is, makes it once');
+const fsEv = (await web("GET", "/api/my/connection", undefined, "eddie")).data.hook_events;
+assert.deepEqual(fsEv.slice(0, 3).map((e) => [e.kind, e.flight, e.dep, e.arr]),
+  [['filed', 'PNW300', 'KSEA', 'PANC'], ['landed', 'PNW300', 'KSEA', 'PANC'], ['started', 'PNW300', 'KSEA', 'PANC']]);
+await web('POST', '/api/my/crew', { auto_freight: false }, 'eddie');
+
 globalThis.fetch = realFetch;
 for (const pth of ['/crew/ARC']) {
   const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });
