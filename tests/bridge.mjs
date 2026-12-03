@@ -430,6 +430,20 @@ assert.deepEqual(fsEv.slice(0, 3).map((e) => [e.kind, e.flight, e.dep, e.arr]),
   [['filed', 'PNW300', 'KSEA', 'PANC'], ['landed', 'PNW300', 'KSEA', 'PANC'], ['started', 'PNW300', 'KSEA', 'PANC']]);
 await web('POST', '/api/my/crew', { auto_freight: false }, 'eddie');
 
+// calls the Bridge turns away are logged for the member (never the token): old address, GET, unreadable body
+const evs = async () => (await web('GET', '/api/my/connection', undefined, 'eddie')).data.hook_events;
+const hookBase = pnwHook.split('/').slice(0, 4).join('/');
+await worker.fetch(new Request('https://bridge.test' + hookBase + '/' + 'x'.repeat(24), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }), env);
+assert.match((await evs())[0].kind, /^refused: old or wrong address/);
+await worker.fetch(new Request('https://bridge.test' + pnwHook, { method: 'GET' }), env);
+assert.match((await evs())[0].kind, /^refused: GET instead of POST/);
+await worker.fetch(new Request('https://bridge.test' + pnwHook, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'flight=PNW9&arr=PANC' }), env);
+let ev0 = (await evs())[0];
+assert.match(ev0.kind, /^refused: couldn't read the message \(application\/x-www-form-urlencoded\)/);
+assert.equal(ev0.raw, undefined, 'members see the reading, staff see the raw text');
+assert.equal((await worker.fetch(new Request('https://bridge.test' + pnwHook + '/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'PNW77 landed KSEA → PANC' }) }), env)).status, 204, 'a trailing slash still works');
+assert.equal((await evs())[0].kind, 'landed');
+
 globalThis.fetch = realFetch;
 for (const pth of ['/crew/ARC']) {
   const r = await worker.fetch(new Request('https://bridge.test' + pth), { ...env, ASSETS: assets });

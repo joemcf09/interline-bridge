@@ -296,17 +296,36 @@ async function hookMessage(request) {
   try { const msg = JSON.parse(raw); return msg && typeof msg === "object" ? { msg, raw: raw.slice(0, 4096) } : null; } catch { return null; }
 }
 
+// A call to a member's webhook address that the Bridge turned away, so the member and staff can see it happened
+// (an old address, a cut-off copy, a format it can't read). Never stores the token.
+async function hookRefused(env, code, why, raw = "") {
+  try {
+    if (!(await env.DB.prepare("SELECT code FROM members WHERE code = ?").bind(code).first())) return;
+    await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .bind(code, now(), why.slice(0, 120), "", "", "", "[]", "[]", String(raw).slice(0, 4096)).run();
+  } catch { /* logging never breaks the answer */ }
+}
+
 async function webhook(request, env, url, code, token) {
   const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto, auto_freight FROM members WHERE code = ? AND active = 1").bind(code).first();
-  if (!who || !who.hook_hash || !safeEqual(who.hook_hash, await sha256hex(token))) return err("Unknown webhook.", 404);
+  if (!who || !who.hook_hash || !safeEqual(who.hook_hash, await sha256hex(token))) {
+    await hookRefused(env, code, who && who.hook_hash ? "refused: old or wrong address (make sure the newest one is pasted)" : "refused: no webhook address set up yet");
+    return err("Unknown webhook.", 404);
+  }
   // a sender that gets an error retries and then switches the webhook off (FSHub does), so never refuse a big one outright
   if (Number(request.headers.get("content-length") || 0) > HOOK_BIG) {
     await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw) VALUES (?,?,?,?,?,?,?,?,?)`)
       .bind(code, now(), "too large", "", "", "", "[]", "[]", "(message over 8 MB, not read)").run();
     return new Response(null, { status: 204 });
   }
+  const copy = request.clone();
   const got = await hookMessage(request);
-  if (!got) return err("Send a Discord webhook message (JSON).");
+  if (!got) {
+    let peek = "";
+    try { peek = (await copy.text()).slice(0, 2000); } catch { /* unreadable body */ }
+    await hookRefused(env, code, `refused: couldn't read the message (${(request.headers.get("content-type") || "no content type").slice(0, 60)})`, peek);
+    return err("Send a Discord webhook message (JSON).");
+  }
   const f = readFlight(got.msg);
   let matches = [];
   if (f.arr && (f.kind === "landed" || f.kind === "filed")) {
@@ -934,8 +953,14 @@ export default {
         if (!me) return err(staffPath ? "Sign in as Interline staff first." : "Sign in first.", 401);
         return staffPath ? staffRoutes(request, env, url, path) : myRoutes(request, env, url, path, me);
       }
-      const hook = path.match(/^\/api\/webhooks\/([A-Z0-9]{2,6})\/([A-Za-z0-9_-]{16,64})$/);
-      if (hook) return request.method === "POST" ? webhook(request, env, url, hook[1], hook[2]) : err("Not found.", 404);
+      const hook = path.match(/^\/api\/webhooks\/([A-Za-z0-9]{2,6})\/([A-Za-z0-9_-]{16,64})\/?$/);
+      if (hook) {
+        if (request.method === "POST") return webhook(request, env, url, hook[1].toUpperCase(), hook[2]);
+        await hookRefused(env, hook[1].toUpperCase(), `refused: ${request.method} instead of POST`);
+        return err("Not found.", 404);
+      }
+      const near = path.match(/^\/api\/webhooks\/([A-Za-z0-9]{2,6})(\/|$)/);
+      if (near) { await hookRefused(env, near[1].toUpperCase(), "refused: address cut short or changed (copy the whole address)"); return err("Not found.", 404); }
       if (!path.startsWith("/api/v1/")) return err("Not found.", 404);
 
       const me = await member(request, env);
