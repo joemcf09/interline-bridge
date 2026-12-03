@@ -232,7 +232,7 @@ async function act(request, env, me, id, action) {
 }
 
 // ------------------------------------------------------------ Discord-style webhooks
-const HOOK_MAX = 64 * 1024;
+const HOOK_BIG = 8 * 1024 * 1024;   // FSHub's flight.completed carries the whole flight path
 const APT = "[A-Z][A-Z0-9]{3}";
 
 // Every piece of text in a Discord message: content, embed titles, descriptions, fields, author and footer.
@@ -251,7 +251,20 @@ function hookText(msg) {
 }
 
 // What a message says about the flight. Reads labelled fields first (Arrival: PAMC), then routes in the text (PANC → PAMC).
+// FSHub's own webhooks ("raw" delivery to a web server): {_type: "flight.arrived", _data: {plan, airport, ...}}
+function readFsHub(msg) {
+  const t = String(msg._type || ""), d = msg._data || {}, plan = d.plan || {};
+  const kind = { "flight.arrived": "landed", "flight.completed": "filed", "flight.departed": "started" }[t] || "other";
+  const icao = (v) => (typeof v === "string" && new RegExp(`^${APT}$`).test(v.toUpperCase()) ? v.toUpperCase() : "");
+  const at = icao((d.airport || {}).icao);
+  const dep = icao(plan.departure || plan.icao_dep || (d.departure || {}).icao) || (kind === "started" ? at : "");
+  const arr = (kind === "landed" ? at : "") || icao(plan.arrival || plan.icao_arr || ((d.arrival || {}).icao)) || (kind === "landed" ? at : "");
+  const flight = String(plan.flight_no || plan.callsign || "").replace(/\s+/g, "").toUpperCase().slice(0, 20);
+  return { kind, flight, dep, arr };
+}
+
 function readFlight(msg) {
+  if (typeof msg._type === "string" && msg._data && typeof msg._data === "object") return readFsHub(msg);
   const { text, fields } = hookText(msg);
   const clean = (v) => v.replace(/[*_`~|>]/g, "").toUpperCase();
   const field = (re) => { const f = fields.find(([n]) => re.test(n)); return f ? clean(f[1]) : ""; };
@@ -279,14 +292,19 @@ async function hookMessage(request) {
     try { return { msg: JSON.parse(typeof p === "string" ? p : await p.text()), raw: String(p).slice(0, 4096) }; } catch { return null; }
   }
   const raw = await request.text();
-  if (raw.length > HOOK_MAX) return null;
+  if (raw.length > HOOK_BIG) return null;
   try { const msg = JSON.parse(raw); return msg && typeof msg === "object" ? { msg, raw: raw.slice(0, 4096) } : null; } catch { return null; }
 }
 
 async function webhook(request, env, url, code, token) {
   const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto, auto_freight FROM members WHERE code = ? AND active = 1").bind(code).first();
   if (!who || !who.hook_hash || !safeEqual(who.hook_hash, await sha256hex(token))) return err("Unknown webhook.", 404);
-  if (Number(request.headers.get("content-length") || 0) > HOOK_MAX) return err("Message too large.", 413);
+  // a sender that gets an error retries and then switches the webhook off (FSHub does), so never refuse a big one outright
+  if (Number(request.headers.get("content-length") || 0) > HOOK_BIG) {
+    await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .bind(code, now(), "too large", "", "", "", "[]", "[]", "(message over 8 MB, not read)").run();
+    return new Response(null, { status: 204 });
+  }
   const got = await hookMessage(request);
   if (!got) return err("Send a Discord webhook message (JSON).");
   const f = readFlight(got.msg);

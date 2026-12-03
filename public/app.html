@@ -279,8 +279,10 @@ async function connectionTab() {
       <div id="keyOut"></div>
       <div class="row" style="margin-top:14px"><button class="btn" id="newKey">${c.key_set_at ? "Replace key" : "Create my API key"}</button><a class="btn ghost" href="/api-guide.html" target="_blank" rel="noopener">API guide</a></div>
       <p class="small muted" style="margin:10px 0 0">The key is shown once. Replacing it stops the old one at once. Never post it in a public channel.</p></div>
-    <div class="card blue"><div class="row"><h2>Webhook address</h2><span class="st held" style="margin-left:auto">Nexus · Discord alert modules</span></div>
-      <p class="muted small" style="margin:8px 0 12px">For VA systems that post Discord alerts. Paste this where it asks for a Discord webhook URL, on the <b>landed</b> event (Nexus: Discord alerts › ACARS Landed › Webhook Override), then send a test.</p>
+    <div class="card blue"><div class="row"><h2>Webhook address</h2><span class="st held" style="margin-left:auto">FSHub · Nexus · Discord alert modules</span></div>
+      <p class="muted small" style="margin:8px 0 12px">For VA systems that post flight alerts. Paste this where it asks for a webhook URL, on the <b>landed</b> event, then send a test.<br>
+      <b>FSHub:</b> Crew Portal › Airline settings › Integrations › add a webhook, delivery to <b>your own web server</b> (not Chat Server), this address, event <b>flight.arrived</b>.<br>
+      <b>Nexus:</b> Discord alerts › ACARS Landed › Webhook Override.</p>
       ${c.hook_url ? copyBox(c.hook_url) : c.hook_hidden ? `<div class="notice">An address was made for you before this page existed. Make a new one to see it here, and paste the new one into your system.</div>` : `<div class="notice">No address yet.</div>`}
       <div class="row" style="margin-top:10px"><button class="btn ${c.hook_url ? "ghost sm" : ""}" id="newHook">${c.hook_url || c.hook_hidden ? "Make a new address" : "Get my address"}</button>${c.hook_url ? `<span class="small muted">A new address stops the old one.</span>` : ""}</div>
       <span class="lbl" style="margin-top:16px">Last messages, as the Bridge read them</span>
