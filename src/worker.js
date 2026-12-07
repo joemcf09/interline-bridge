@@ -279,7 +279,8 @@ function readFlight(msg) {
   const kind = /\b(landed|landing|arrived|touchdown|on blocks|in blocks)\b/.test(lower) ? "landed"
     : /\b(pirep|filed|completed|accepted)\b/.test(lower) ? "filed"
     : /\b(started|departed|departing|took off|takeoff|boarding|pushback)\b/.test(lower) ? "started" : "other";
-  let flight = field(/^\s*(flight|flight number|callsign|flt)\b/i).replace(/\s+/g, "").slice(0, 12);
+  let flight = field(/^\s*(flight|flight\s*(number|no\.?|#)|callsign|flt)\s*:?\s*$/i)   // the whole name: phpVMS also sends "Flight Time"
+   .replace(/\s+/g, "").slice(0, 12);
   if (!flight) { const m = clean(text).match(/\b([A-Z]{2,3}\s?\d{1,4}[A-Z]?)\b/); flight = m ? m[1].replace(/\s/g, "") : ""; }
   return { kind, flight: flight.slice(0, 20), dep, arr };
 }
