@@ -109,6 +109,16 @@ WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
      curl.exe -X POST https://bridge.pac-va.com/api/admin/members/hook -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"ARC\",\"auto\":true}"
    A leaked address: same call with \"new\":true prints a new one; the old stops.
 
+   RELAY (systems that post to one Discord webhook only, e.g. phpVMS): pointing
+   that webhook at the Bridge would take the posts out of the airline's own
+   Discord. On its Connection page the airline pastes its channel's webhook
+   under "Keep your Discord flight feed"; the Bridge posts a test there, then
+   posts every message it gets on to that channel as the system sent it (name,
+   avatar, text, embeds). The "Last messages" table shows each was posted.
+   One time, on the live database:
+     npx wrangler d1 execute interline-bridge-db --remote --file=migrations/2026-12-06-relay.sql --yes
+     npx wrangler deploy
+
 TESTS
      node tests/bridge.mjs
    Runs the real Worker against a throwaway database (needs Node 22 or newer).

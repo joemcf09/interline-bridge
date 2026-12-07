@@ -326,8 +326,19 @@ async function hookRefused(env, code, why, raw = "") {
   } catch { /* logging never breaks the answer */ }
 }
 
+// Relay: post the member's own message on to its own Discord channel, as its system sent it (name, avatar, text and
+// embeds; attachments and buttons can't be passed on). For systems that post to one webhook only, such as phpVMS.
+async function relay(hook, msg) {
+  const out = {};
+  for (const k of ["content", "embeds", "username", "avatar_url", "tts", "allowed_mentions"]) if (msg[k] !== undefined) out[k] = msg[k];
+  if (typeof out.content === "string") out.content = out.content.slice(0, 2000);
+  if (Array.isArray(out.embeds)) out.embeds = out.embeds.slice(0, 10);
+  if (!out.content && !(Array.isArray(out.embeds) && out.embeds.length)) return false;
+  return postDiscord(hook, out);
+}
+
 async function webhook(request, env, url, code, token) {
-  const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto, auto_freight FROM members WHERE code = ? AND active = 1").bind(code).first();
+  const who = await env.DB.prepare("SELECT code, hook_hash, hook_auto, auto_freight, relay_hook FROM members WHERE code = ? AND active = 1").bind(code).first();
   if (!who || !who.hook_hash || !safeEqual(who.hook_hash, await sha256hex(token))) {
     await hookRefused(env, code, who && who.hook_hash ? "refused: old or wrong address (make sure the newest one is pasted)" : "refused: no webhook address set up yet");
     return err("Unknown webhook.", 404);
@@ -346,6 +357,7 @@ async function webhook(request, env, url, code, token) {
     await hookRefused(env, code, `refused: couldn't read the message (${(request.headers.get("content-type") || "no content type").slice(0, 60)})`, peek);
     return err("Send a Discord webhook message (JSON).");
   }
+  const relayed = who.relay_hook ? ((await relay(who.relay_hook, got.msg)) ? 1 : -1) : 0;
   const f = readFlight(got.msg);
   let matches = [];
   if (f.arr && (f.kind === "landed" || f.kind === "filed")) {
@@ -367,8 +379,8 @@ async function webhook(request, env, url, code, token) {
   if (who.auto_freight && f.arr && (f.kind === "landed" || f.kind === "filed")) {
     try { await autoFreight(env, code, f); } catch { /* freight making never breaks a delivery */ }
   }
-  await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw) VALUES (?,?,?,?,?,?,?,?,?)`)
-    .bind(code, now(), f.kind, f.flight, f.dep, f.arr, JSON.stringify(delivered), JSON.stringify(matches), got.raw).run();
+  await env.DB.prepare(`INSERT INTO hook_events (va, at, kind, flight, dep, arr, delivered, matches, raw, relayed) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .bind(code, now(), f.kind, f.flight, f.dep, f.arr, JSON.stringify(delivered), JSON.stringify(matches), got.raw, relayed).run();
   // answer like Discord: 204, or the "message" with ?wait=true
   if (url.searchParams.get("wait") === "true") return json({ id: String(Date.now()), type: 0, content: "", channel_id: "interline-bridge" });
   return new Response(null, { status: 204 });
@@ -640,12 +652,13 @@ async function myRoutes(request, env, url, path, me) {
   const act_ = path.match(/^\/api\/my\/shipments\/([A-Za-z0-9_.-]{1,48})\/(claim|release|deliver)$/);
   if (post && act_) return act(request, env, m, act_[1], act_[2]);
   if (get && path === "/api/my/connection") {
-    const row = await env.DB.prepare("SELECT hook_hash, hook_token, hook_auto, key_set_at, last_api_at FROM members WHERE code = ?").bind(code).first();
-    const { results } = await env.DB.prepare("SELECT at, kind, flight, dep, arr, delivered, matches FROM hook_events WHERE va = ? ORDER BY id DESC LIMIT 10").bind(code).all();
+    const row = await env.DB.prepare("SELECT hook_hash, hook_token, hook_auto, key_set_at, last_api_at, relay_hook FROM members WHERE code = ?").bind(code).first();
+    const { results } = await env.DB.prepare("SELECT at, kind, flight, dep, arr, delivered, matches, relayed FROM hook_events WHERE va = ? ORDER BY id DESC LIMIT 10").bind(code).all();
     return json({
       hook_url: row.hook_token ? `${url.origin}/api/webhooks/${code}/${row.hook_token}` : "",
       hook_hidden: !!row.hook_hash && !row.hook_token,        // made before addresses were kept: replace it to see it here
       hook_auto: !!row.hook_auto, key_set_at: row.key_set_at || "", last_api_at: row.last_api_at || "",
+      relay_set: !!row.relay_hook, relay_hint: row.relay_hook ? row.relay_hook.replace(/\/[A-Za-z0-9_-]{20,100}$/, "/••••") : "",
       hook_events: results.map((e) => ({ ...e, delivered: JSON.parse(e.delivered || "[]"), matches: JSON.parse(e.matches || "[]") })),
     });
   }
@@ -659,6 +672,15 @@ async function myRoutes(request, env, url, path, me) {
     const out = {};
     if (b.new) { const tok = token(24); await setHook(env, code, tok); out.hook_url = `${url.origin}/api/webhooks/${code}/${tok}`; }
     if (typeof b.auto === "boolean") { await env.DB.prepare("UPDATE members SET hook_auto = ? WHERE code = ?").bind(b.auto ? 1 : 0, code).run(); out.hook_auto = b.auto; }
+    if (typeof b.relay === "string") {
+      const h = b.relay.trim();
+      if (h && !DISCORD_HOOK.test(h)) return err("That isn't a Discord webhook address (it starts https://discord.com/api/webhooks/).");
+      if (h && !(await postDiscord(h, { embeds: [{ title: "Interline Bridge relay is on", color: 0xB5873A,
+        description: `Flight reports ${code}'s system sends to its Bridge webhook address will be posted here too.` }] })))
+        return err("Discord didn't accept a test message at that address. Check the webhook in your Discord channel settings.", 502);
+      await env.DB.prepare("UPDATE members SET relay_hook = ? WHERE code = ?").bind(h, code).run();
+      out.relay_set = !!h;
+    }
     return json(out);
   }
   if (get && path === "/api/my/team") {

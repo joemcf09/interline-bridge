@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS members (
   alert_mode TEXT DEFAULT 'each',   -- each | digest (every 6 hours) | off
   auto_freight INTEGER DEFAULT 0,  -- make freight for other members when this member's webhook reports a landing at their gateway
   giveback_hours INTEGER DEFAULT 0, -- a claimed piece not delivered in this many hours goes back on the board (0: never)
-  digest_at TEXT DEFAULT ''         -- when the last digest went out
+  digest_at TEXT DEFAULT '',        -- when the last digest went out
+  relay_hook TEXT DEFAULT ''        -- the airline's own Discord webhook: every message its webhook address gets is posted there too
 );
 
 -- A piece of freight one VA delivered to a gateway, waiting for another VA to fly it onward.
@@ -74,7 +75,8 @@ CREATE TABLE IF NOT EXISTS hook_events (
   arr TEXT DEFAULT '',
   delivered TEXT DEFAULT '[]',      -- shipment ids this message delivered (only with hook_auto on)
   matches TEXT DEFAULT '[]',        -- claimed shipments it would deliver
-  raw TEXT DEFAULT ''               -- the message as received, clipped to 4 KB
+  raw TEXT DEFAULT '',              -- the message as received, clipped to 4 KB
+  relayed INTEGER DEFAULT 0         -- 1: posted on to the airline's Discord, -1: Discord refused it, 0: no relay set
 );
 CREATE INDEX IF NOT EXISTS hook_events_va ON hook_events (va, id);
 CREATE TABLE IF NOT EXISTS accounts (

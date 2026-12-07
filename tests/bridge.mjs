@@ -356,6 +356,32 @@ assert.ok(!JSON.stringify(db.prepare("SELECT * FROM members WHERE code='ARC'").g
 assert.equal((await web('POST', '/api/my/crew/test', {}, 'arc3')).status, 200);
 assert.equal(posted.at(-1).url, HOOK);
 
+// relay: ARC's system posts to one Discord webhook only, so the Bridge posts each message on to ARC's own channel
+const hookPost2 = (msg) => call('POST', new URL(hk2.data.url).pathname, msg);
+const RELAY = 'https://discord.com/api/webhooks/223456789012/relayrelayrelayrelayrelay_ABCDE';
+assert.equal((await web('POST', '/api/my/hook', { relay: 'https://evil.example/hook' }, 'arc3')).status, 400, 'only Discord webhooks');
+posted.length = 0;
+assert.equal((await web('POST', '/api/my/hook', { relay: RELAY }, 'arc3')).status, 200);
+assert.equal(posted.length, 1, 'turning it on posts a test'); assert.equal(posted[0].url, RELAY);
+const rconn = (await web('GET', '/api/my/connection', undefined, 'arc3')).data;
+assert.ok(rconn.relay_set && !JSON.stringify(rconn).includes('relayrelay'), 'the relay token is masked');
+posted.length = 0;
+await hookPost2({ username: 'FreedomAir', avatar_url: 'https://x.test/a.png', embeds: [{ title: 'PIREP filed', description: 'FA120 PAOM → PAUN' }], components: [{ type: 1 }], attachments: [] });
+assert.equal(posted.length, 1); assert.equal(posted[0].url, RELAY);
+assert.deepEqual(posted[0].body, { username: 'FreedomAir', avatar_url: 'https://x.test/a.png', embeds: [{ title: 'PIREP filed', description: 'FA120 PAOM → PAUN' }] },
+  'posted on as the system sent it, without what a plain webhook can\'t send');
+assert.equal(db.prepare("SELECT relayed FROM hook_events WHERE va='ARC' ORDER BY id DESC").get().relayed, 1);
+assert.equal((await web('GET', '/api/my/connection', undefined, 'arc3')).data.hook_events[0].relayed, 1, 'the Connection page shows it was posted');
+globalThis.fetch = async (u, o) => { posted.push({ url: String(u), body: JSON.parse(o.body) }); return new Response('{}', { status: 404 }); };
+assert.equal((await hookPost2({ content: 'ARC9 landed PANC → PAYA' })).status, 204, 'a Discord refusal never fails the sender');
+assert.equal(db.prepare("SELECT relayed FROM hook_events WHERE va='ARC' ORDER BY id DESC").get().relayed, -1);
+assert.equal((await web('POST', '/api/my/hook', { relay: RELAY }, 'arc3')).status, 502, 'a webhook Discord refuses is not saved');
+globalThis.fetch = async (u, o) => { posted.push({ url: String(u), body: JSON.parse(o.body) }); return new Response(null, { status: 204 }); };
+assert.equal((await web('POST', '/api/my/hook', { relay: '' }, 'arc3')).status, 200);
+posted.length = 0; await hookPost2({ content: 'Send Event Test' });
+assert.equal(posted.length, 0, 'off: nothing is posted on');
+assert.equal(db.prepare("SELECT relayed FROM hook_events WHERE va='ARC' ORDER BY id DESC").get().relayed, 0);
+
 // the public networks list (PAC reads it)
 const nets = (await call('GET', '/api/public/networks')).data;
 assert.deepEqual(nets.members.find((m) => m.code === 'ARC').gateways.PANC, ['PAYA', 'PALJ', 'PAGA']);
