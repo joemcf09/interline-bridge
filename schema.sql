@@ -47,11 +47,16 @@ CREATE TABLE IF NOT EXISTS shipments (
   carrier_flight TEXT DEFAULT '',
   claimed_at TEXT DEFAULT '',
   delivered_at TEXT DEFAULT '',
+  delivered_via TEXT DEFAULT '',    -- flight_report | api | manual
+  report_source TEXT DEFAULT '',    -- the flight report's system: fshub | discord
+  report_flight_id TEXT DEFAULT '', -- that system's own flight ID (FSHub), when it sends one
+  report_pilot_id TEXT DEFAULT '',  -- that system's own pilot ID (FSHub)
   updated TEXT NOT NULL,
   UNIQUE (from_va, ref)
 );
 CREATE INDEX IF NOT EXISTS shipments_waiting ON shipments (status, gateway);
 CREATE INDEX IF NOT EXISTS shipments_from ON shipments (from_va, updated);
+CREATE INDEX IF NOT EXISTS shipments_delivered ON shipments (carrier_va, status, delivered_at);
 
 -- What happened to each shipment, in order.
 CREATE TABLE IF NOT EXISTS events (

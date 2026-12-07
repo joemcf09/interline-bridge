@@ -109,6 +109,12 @@ WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
      curl.exe -X POST https://bridge.pac-va.com/api/admin/members/hook -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"ARC\",\"auto\":true}"
    A leaked address: same call with \"new\":true prints a new one; the old stops.
 
+   DELIVERED FEED (GET /api/v1/shipments/delivered?since=ISO): a member's own
+   deliveries, oldest first, with confirmed_by (flight_report | api | manual)
+   and, when FSHub's webhook delivered it, FSHub's flight and pilot IDs. For
+   members that pay pilots per delivery (FAE). One time, on the live database:
+     npx wrangler d1 execute interline-bridge-db --remote --file=migrations/2026-12-07-delivered-feed.sql --yes
+
    RELAY (systems that post to one Discord webhook only, e.g. phpVMS): pointing
    that webhook at the Bridge would take the posts out of the airline's own
    Discord. On its Connection page the airline pastes its channel's webhook
