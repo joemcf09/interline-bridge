@@ -9,6 +9,7 @@
 //   GET  /api/v1/shipments/waiting?gateway=PANC  pieces other VAs left at a gateway
 //   GET  /api/v1/shipments/carrying              pieces this VA has claimed and not delivered yet
 //   GET  /api/v1/shipments/sent?since=ISO        pieces this VA handed over, with their status
+//   GET  /api/v1/shipments/delivered?since=ISO   pieces this VA delivered: how it was confirmed, FSHub flight and pilot IDs
 //   GET  /api/v1/shipments/:id                   one shipment and its history
 //   POST /api/v1/shipments/:id/claim    {pilot?, flight?}  "we'll take it"
 //   POST /api/v1/shipments/:id/release                     give a claimed piece back
@@ -189,6 +190,32 @@ async function sent(url, env, me) {
   return json({ shipments: results.map(row) });
 }
 
+// The delivered feed: pieces this member carried and delivered, oldest first from `since` (inclusive), for members that
+// credit their pilots per delivery. Poll it with since = the last next_since; a delivery can appear twice at the boundary,
+// so key on shipment_id. Weights are pounds.
+async function delivered(url, env, me) {
+  const since = clip(url.searchParams.get("since"), 25) || daysAgo(WAIT_DAYS);
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z?$/.test(since)) return err("since must be an ISO time like 2026-12-07T15:00:00Z.");
+  const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get("limit") || "200", 10) || 200));
+  const { results } = await env.DB.prepare(`SELECT * FROM shipments WHERE carrier_va = ? AND status = 'delivered' AND delivered_at >= ?
+                                            ORDER BY delivered_at, id LIMIT ?`).bind(me.code, since, limit).all();
+  return json({ deliveries: results.map(deliveryOut), next_since: results.length ? results[results.length - 1].delivered_at : since,
+    more: results.length === limit });
+}
+
+function deliveryOut(s) {
+  return {
+    shipment_id: s.id, ref: s.ref, from_va: s.from_va, description: s.description, pcs: s.pcs,
+    weight: s.lb, weight_unit: "lb",
+    departure: s.gateway, arrival: s.dest,
+    delivered: true, delivered_at: s.delivered_at, claimed_at: s.claimed_at || null,
+    confirmed_by: s.delivered_via || "unknown",            // flight_report | api | manual (unknown: delivered before this feed)
+    pilot_id: s.carrier_pilot || null, flight: s.carrier_flight || null,
+    report_source: s.report_source || null,
+    fshub: s.report_source === "fshub" ? { flight_id: s.report_flight_id || null, pilot_id: s.report_pilot_id || null } : null,
+  };
+}
+
 async function one(id, env) {
   const s = await env.DB.prepare("SELECT * FROM shipments WHERE id = ?").bind(id).first();
   if (!s) return err("No such shipment.", 404);
@@ -196,7 +223,7 @@ async function one(id, env) {
   return json({ shipment: row(s), history: results });
 }
 
-async function act(request, env, me, id, action) {
+async function act(request, env, me, id, action, via = "api") {
   const b = (await readJson(request)) || {};
   const pilot = clip(b.pilot, 20), flight = clip(b.flight, 20);
   const s = await env.DB.prepare("SELECT * FROM shipments WHERE id = ?").bind(id).first();
@@ -223,9 +250,9 @@ async function act(request, env, me, id, action) {
   if (s.status === "delivered") return s.carrier_va === me.code ? one(id, env) : err(`Already delivered by ${s.carrier_va}.`, 409);
   if (s.status === "claimed" && s.carrier_va !== me.code) return err(`Claimed by ${s.carrier_va}.`, 409);
   const r = await env.DB.prepare(`UPDATE shipments SET status='delivered', carrier_va=?, carrier_pilot=?, carrier_flight=?,
-                                  claimed_at=COALESCE(NULLIF(claimed_at,''), ?), delivered_at=?, updated=?
+                                  claimed_at=COALESCE(NULLIF(claimed_at,''), ?), delivered_at=?, updated=?, delivered_via=?
                                   WHERE id=? AND (status='waiting' OR (status='claimed' AND carrier_va=?))`)
-    .bind(me.code, pilot || s.carrier_pilot, flight || s.carrier_flight, t, t, t, id, me.code).run();
+    .bind(me.code, pilot || s.carrier_pilot, flight || s.carrier_flight, t, t, t, via, id, me.code).run();
   if (!r.meta.changes) return err("Someone else just took it.", 409);
   await event(env, id, me.code, "delivered", [pilot || s.carrier_pilot, flight || s.carrier_flight].filter(Boolean).join(" · "));
   return one(id, env);
@@ -260,7 +287,10 @@ function readFsHub(msg) {
   const dep = icao(plan.departure || plan.icao_dep || (d.departure || {}).icao) || (kind === "started" ? at : "");
   const arr = (kind === "landed" ? at : "") || icao(plan.arrival || plan.icao_arr || ((d.arrival || {}).icao)) || (kind === "landed" ? at : "");
   const flight = String(plan.flight_no || plan.callsign || "").replace(/\s+/g, "").toUpperCase().slice(0, 20);
-  return { kind, flight, dep, arr };
+  // FSHub's own IDs, for members that pay their pilots per delivery (delivered feed)
+  const id = (v) => (v === undefined || v === null || typeof v === "object" ? "" : String(v).slice(0, 40));
+  const user = d.user || d.pilot || {};
+  return { kind, flight, dep, arr, source: "fshub", flight_id: id(d.id ?? d.flight_id ?? (d.flight || {}).id), pilot_id: id(user.id ?? d.user_id) };
 }
 
 function readFlight(msg) {
@@ -373,8 +403,9 @@ async function webhook(request, env, url, code, token) {
     const t = now();
     for (const id of matches) {
       const r = await env.DB.prepare(`UPDATE shipments SET status='delivered', carrier_flight=COALESCE(NULLIF(?, ''), carrier_flight),
-                                      delivered_at=?, updated=? WHERE id=? AND status='claimed' AND carrier_va=?`)
-        .bind(f.flight, t, t, id, code).run();
+                                      delivered_at=?, updated=?, delivered_via='flight_report', report_source=?, report_flight_id=?, report_pilot_id=?
+                                      WHERE id=? AND status='claimed' AND carrier_va=?`)
+        .bind(f.flight, t, t, f.source || "discord", f.flight_id || "", f.pilot_id || "", id, code).run();
       if (r.meta.changes) { delivered.push(id); await event(env, id, code, "delivered", `${f.flight || "Flight"} landed ${f.arr} (webhook)`); }
     }
   }
@@ -652,7 +683,7 @@ async function myRoutes(request, env, url, path, me) {
   }
   if (post && path === "/api/my/handover") return handOver(request, env, m);
   const act_ = path.match(/^\/api\/my\/shipments\/([A-Za-z0-9_.-]{1,48})\/(claim|release|deliver)$/);
-  if (post && act_) return act(request, env, m, act_[1], act_[2]);
+  if (post && act_) return act(request, env, m, act_[1], act_[2], "manual");   // the member's own page
   if (get && path === "/api/my/connection") {
     const row = await env.DB.prepare("SELECT hook_hash, hook_token, hook_auto, key_set_at, last_api_at, relay_hook FROM members WHERE code = ?").bind(code).first();
     const { results } = await env.DB.prepare("SELECT at, kind, flight, dep, arr, delivered, matches, relayed FROM hook_events WHERE va = ? ORDER BY id DESC LIMIT 10").bind(code).all();
@@ -1026,6 +1057,7 @@ export default {
       if (get && path === "/api/v1/shipments/waiting") return waiting(url, env, me);
       if (get && path === "/api/v1/shipments/carrying") return carrying(env, me);
       if (get && path === "/api/v1/shipments/sent") return sent(url, env, me);
+      if (get && path === "/api/v1/shipments/delivered") return delivered(url, env, me);
       const m = path.match(/^\/api\/v1\/shipments\/([A-Za-z0-9_.-]{1,48})(?:\/(claim|release|deliver))?$/);
       if (m && get && !m[2]) return one(m[1], env);
       if (m && post && m[2]) return act(request, env, me, m[1], m[2]);

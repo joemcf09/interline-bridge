@@ -496,6 +496,36 @@ assert.deepEqual(fsEv.slice(0, 3).map((e) => [e.kind, e.flight, e.dep, e.arr]),
   [['filed', 'PNW300', 'KSEA', 'PANC'], ['landed', 'PNW300', 'KSEA', 'PANC'], ['started', 'PNW300', 'KSEA', 'PANC']]);
 await web('POST', '/api/my/crew', { auto_freight: false }, 'eddie');
 
+// the delivered feed: what PNW delivered, how it was confirmed, and FSHub's own flight and pilot IDs (FAE's ask)
+const PNW2 = as((await web('POST', '/api/my/key', {}, 'eddie')).data.key);
+await call('POST', '/api/admin/members/hook', { code: 'PNW', auto: true }, ADMIN);
+await PAC.post('/api/v1/shipments', { shipments: [
+  { ref: 'FD-1', gateway: 'KSEA', dest: 'PANC', description: 'Seafood totes', lb: 1800, pcs: 6 },
+  { ref: 'FD-2', gateway: 'KSEA', dest: 'PAJN', description: 'Hardware', lb: 400 },
+  { ref: 'FD-3', gateway: 'KSEA', dest: 'PAKT', description: 'Parts', lb: 250 }] });
+await PNW2.post('/api/v1/shipments/PAC-FD-1/claim', { pilot: 'PNW0002', flight: 'PNW301' });
+await fshub('flight.arrived', { id: 9912345, user: { id: 4471, name: 'Ron B' }, plan: { flight_no: 'PNW301', departure: 'KSEA', arrival: 'PANC' }, airport: { icao: 'PANC' } });
+await PNW2.post('/api/v1/shipments/PAC-FD-2/deliver', { pilot: 'PNW0003', flight: 'PNW77' });
+await web('POST', '/api/my/shipments/PAC-FD-3/deliver', {}, 'eddie');
+const feed = (await PNW2.get('/api/v1/shipments/delivered?since=2000-01-01T00:00:00Z')).data;
+const fById = Object.fromEntries(feed.deliveries.map((d) => [d.shipment_id, d]));
+const fd1 = fById['PAC-FD-1'];
+assert.deepEqual([fd1.weight, fd1.weight_unit, fd1.departure, fd1.arrival, fd1.delivered, fd1.confirmed_by, fd1.pilot_id, fd1.flight, fd1.report_source],
+  [1800, 'lb', 'KSEA', 'PANC', true, 'flight_report', 'PNW0002', 'PNW301', 'fshub'], 'an FSHub landing delivered it');
+assert.deepEqual(fd1.fshub, { flight_id: '9912345', pilot_id: '4471' }, "FSHub's own flight and pilot IDs");
+assert.ok(fd1.delivered_at && fd1.pcs === 6 && fd1.description === 'Seafood totes');
+assert.deepEqual([fById['PAC-FD-2'].confirmed_by, fById['PAC-FD-2'].fshub, fById['PAC-FD-2'].pilot_id], ['api', null, 'PNW0003']);
+assert.equal(fById['PAC-FD-3'].confirmed_by, 'manual', "pressed Delivered on the member's own page");
+assert.ok(feed.next_since && feed.more === false);
+assert.ok(!feed.deliveries.some((d) => !d.shipment_id.startsWith('PAC-') || d.from_va === 'PNW'), "only what PNW carried");
+const later = (await PNW2.get('/api/v1/shipments/delivered?since=' + feed.next_since)).data;
+assert.ok(later.deliveries.length >= 1 && later.deliveries.every((d) => d.delivered_at >= feed.next_since), 'poll from next_since');
+assert.equal((await PNW2.get('/api/v1/shipments/delivered?limit=1&since=2000-01-01T00:00:00Z')).data.more, true, 'paged');
+assert.equal((await PNW2.get('/api/v1/shipments/delivered?since=yesterday')).status, 400);
+assert.equal((await PRA.get('/api/v1/shipments/delivered?since=2000-01-01T00:00:00Z')).data.deliveries.find((d) => d.shipment_id === 'PAC-FD-1'), undefined,
+  "another member never sees PNW's deliveries");
+await call('POST', '/api/admin/members/hook', { code: 'PNW', auto: false }, ADMIN);
+
 // calls the Bridge turns away are logged for the member (never the token): old address, GET, unreadable body
 const evs = async () => (await web('GET', '/api/my/connection', undefined, 'eddie')).data.hook_events;
 const hookBase = pnwHook.split('/').slice(0, 4).join('/');

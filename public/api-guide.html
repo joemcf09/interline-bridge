@@ -29,6 +29,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 <tr><td><code>GET /api/v1/shipments/waiting?gateway=PANC</code></td><td>Pieces other members left at a gateway (leave out <code>gateway</code> for all).</td></tr>
 <tr><td><code>GET /api/v1/shipments/carrying</code></td><td>Pieces you've claimed and not delivered.</td></tr>
 <tr><td><code>GET /api/v1/shipments/sent?since=ISO-time</code></td><td>Pieces you handed over, with their status.</td></tr>
+<tr><td><code>GET /api/v1/shipments/delivered?since=ISO-time</code></td><td>Pieces you carried and delivered, oldest first, with how each delivery was confirmed and, for FSHub, its flight and pilot IDs. See <a href="#delivered">Delivered feed</a>.</td></tr>
 <tr><td><code>GET /api/v1/shipments/{id}</code></td><td>One shipment and its history.</td></tr>
 <tr><td><code>POST /api/v1/shipments/{id}/claim</code></td><td>"We'll take it." Body <code>{"pilot":"ARC0001","flight":"ARC412"}</code>, both optional.</td></tr>
 <tr><td><code>POST /api/v1/shipments/{id}/release</code></td><td>Give a claimed piece back.</td></tr>
@@ -48,6 +49,30 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
   "arrived_flight": "ARC1407"    // your flight that brought it to the gateway
 }</pre>
 <p>The Bridge's id for it is <code>&lt;your code&gt;-&lt;ref&gt;</code>, for example <code>ARC-ARC-48213-1</code>. Pieces nobody claims within 30 days drop off the waiting list.</p>
+<h2 id="delivered">Delivered feed</h2>
+<p>For airlines that credit their pilots per delivery, or keep their own books. Read-only, with your API key. It lists the pieces your airline carried and delivered, oldest first, from <code>since</code> (included). Poll it every few minutes with <code>since</code> set to the last <code>next_since</code>. A delivery at the boundary can come back twice, so key on <code>shipment_id</code>. Up to 200 per call (<code>limit</code>, at most 500); <code>more: true</code> means call again from <code>next_since</code>. The Bridge doesn't price freight: work out revenue from the weight and route with your own rates.</p>
+<pre>GET /api/v1/shipments/delivered?since=2026-12-07T00:00:00Z
+
+{
+  "deliveries": [{
+    "shipment_id": "PAC-48213-1",       // unique, the Bridge's ID
+    "ref": "48213-1", "from_va": "PAC", // the airline that handed it over, and its own reference
+    "description": "Seafood totes", "pcs": 6,
+    "weight": 1800, "weight_unit": "lb",
+    "departure": "KSEA",                // the gateway it was picked up at
+    "arrival": "PANC",                  // where it was delivered
+    "delivered": true,
+    "delivered_at": "2026-12-07T15:42:10Z", "claimed_at": "2026-12-07T13:05:00Z",
+    "confirmed_by": "flight_report",    // flight_report (your webhook), api, or manual (Delivered pressed on your page)
+    "pilot_id": "FAE002",               // as entered when claiming
+    "flight": "FAE301",
+    "report_source": "fshub",           // the system whose flight report confirmed it: fshub or discord
+    "fshub": { "flight_id": "9912345", "pilot_id": "4471" }   // FSHub's own IDs; null unless FSHub confirmed it
+  }],
+  "next_since": "2026-12-07T15:42:10Z",
+  "more": false
+}</pre>
+<p>FSHub IDs come from FSHub's <code>flight.arrived</code> or <code>flight.completed</code> message to your webhook address, with <b>Deliver automatically</b> on. Deliveries from before this feed existed show <code>confirmed_by: "unknown"</code>.</p>
 <h2>Errors</h2>
 <p>Errors come back as <code>{"error":"…"}</code> with a 4xx status: 401 wrong key, 404 unknown shipment, 409 someone else holds it.</p>
 </main></body></html>
