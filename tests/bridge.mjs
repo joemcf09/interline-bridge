@@ -357,6 +357,16 @@ assert.equal((await web('POST', '/api/my/crew/test', {}, 'arc3')).status, 200);
 assert.equal(posted.at(-1).url, HOOK);
 
 const hookPost2 = (msg) => call('POST', new URL(hk2.data.url).pathname, msg);
+// a crew-page flight number typed with phpVMS's leg suffix still matches the report
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'LEG-0', gateway: 'PANC', dest: 'PAOM', description: 'Parts', lb: 90 },
+  { ref: 'LEG-1', gateway: 'PANC', dest: 'PAOM', description: 'Mail', lb: 80 }] });
+await ARC.post('/api/v1/shipments/PAC-LEG-0/claim', { pilot: 'ARC0022' });          // older: the fallback would pick this one
+await ARC.post('/api/v1/shipments/PAC-LEG-1/claim', { pilot: 'ARC0021', flight: 'ARC3835/L.2' });
+await call('POST', new URL(hk2.data.url).pathname, { embeds: [{ title: 'Flight ARC3835/L.2 Filed', author: { name: 'ARC114 - Dan E' },
+  fields: [{ name: 'Dep.Airport', value: 'PANC' }, { name: 'Arr.Airport', value: 'PAOM' }] }] });
+assert.deepEqual(['PAC-LEG-0', 'PAC-LEG-1'].map((id) => db.prepare('SELECT status FROM shipments WHERE id=?').get(id).status),
+  ['claimed', 'delivered'], 'FA3835/L.2 is FA3835: the flight\'s own piece, not the older one');
+
 // phpVMS v7's own "PIREP filed" post (Broadcast/PirepFiled): its Flight Time field is not the flight number
 await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'PV-1', gateway: 'PANC', dest: 'PABE', description: 'Clinic supplies', lb: 120 }] });
 await ARC.post('/api/v1/shipments/PAC-PV-1/claim', { pilot: 'ARC0007', flight: 'ARC9002' });
