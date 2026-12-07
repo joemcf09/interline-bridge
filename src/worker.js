@@ -290,7 +290,8 @@ function readFlight(msg) {
 //   1. the pieces claimed for this flight number, when the claim recorded one;
 //   2. otherwise the pieces held by a pilot whose ID appears in the report;
 //   3. otherwise only the oldest claim on that route (the rest wait for their own flights, or for Delivered by hand).
-const normFlight = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+// a phpVMS leg suffix ("FA3835/L.2") is the same flight: compared without it
+const normFlight = (v) => String(v || "").split("/")[0].toUpperCase().replace(/[^A-Z0-9]/g, "");
 function pickDeliveries(claims, f, text) {
   if (!claims.length) return [];
   const flt = normFlight(f.flight);
