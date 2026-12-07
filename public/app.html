@@ -288,9 +288,14 @@ async function connectionTab() {
       <span class="lbl" style="margin-top:16px">Last messages, as the Bridge read them</span>
       ${c.hook_events.length ? `<div class="tablebox"><table><tr><th>When</th><th>Read as</th><th>Result</th></tr>${c.hook_events.map((e) => `<tr><td style="white-space:nowrap">${when(e.at)}</td>
         <td><span class="st ${e.kind === "landed" || e.kind === "filed" ? "ok" : String(e.kind).startsWith("refused") ? "held" : "off"}">${esc(e.kind === "other" ? "not a flight" : e.kind)}</span> ${esc(e.flight)} ${e.dep || e.arr ? `<span class="route">${esc(e.dep || "?")} → ${esc(e.arr || "?")}</span>` : ""}</td>
-        <td class="small">${e.delivered.length ? `<span class="st ok">Delivered ${e.delivered.length}</span>` : e.matches.length ? `Matches ${e.matches.map(esc).join(", ")}` : "No claimed freight for it"}</td></tr>`).join("")}</table></div>`
+        <td class="small">${e.delivered.length ? `<span class="st ok">Delivered ${e.delivered.length}</span>` : e.matches.length ? `Matches ${e.matches.map(esc).join(", ")}` : "No claimed freight for it"}${e.relayed === 1 ? ` · <span class="st ok">Posted to Discord</span>` : e.relayed === -1 ? ` · <span class="st held">Discord refused it</span>` : ""}</td></tr>`).join("")}</table></div>`
         : `<div class="empty small">Nothing received yet. Send a test from your system, then reload this page.</div>`}
-      <label class="switch"><input type="checkbox" id="auto" ${c.hook_auto ? "checked" : ""}><span><b>Deliver automatically</b><br><span class="small muted">When a landing matches freight you've claimed (same gateway and destination), mark it delivered without clicking: the pieces claimed for that flight number, or else those held by a pilot named in the report, or else just the oldest one on that route. Turn it on once real landings read right above.</span></span></label></div>
+      <label class="switch"><input type="checkbox" id="auto" ${c.hook_auto ? "checked" : ""}><span><b>Deliver automatically</b><br><span class="small muted">When a landing matches freight you've claimed (same gateway and destination), mark it delivered without clicking: the pieces claimed for that flight number, or else those held by a pilot named in the report, or else just the oldest one on that route. Turn it on once real landings read right above.</span></span></label>
+      <span class="lbl" style="margin-top:16px">Keep your Discord flight feed</span>
+      <p class="muted small" style="margin:0 0 8px">If your system can post to only one Discord webhook (phpVMS, for one), pointing it here takes those posts out of your Discord. Paste your channel's webhook and the Bridge posts every message on to it, as your system sent it.</p>
+      <form id="rf" class="row"><input id="rh" placeholder="${esc(c.relay_hint || "https://discord.com/api/webhooks/…")}" autocomplete="off" aria-label="Your Discord webhook for the relay" style="flex:1;min-width:220px;border:1px solid #D0D6DE;padding:8px 10px;font:14px var(--mono)">
+        <button class="btn ghost sm" type="submit">${c.relay_set ? "Change" : "Turn on"}</button>${c.relay_set ? `<button class="linkbtn" type="button" id="rmRelay">Turn off</button>` : ""}</form>
+      ${c.relay_set ? `<div class="small muted" style="margin-top:6px">On: messages are posted on to ${esc(c.relay_hint)}</div>` : ""}</div>
   </div>
   <div id="crewCard" style="margin-top:16px"></div>
   <div class="card navy" style="margin-top:16px"><div class="row"><div style="flex:1;min-width:240px"><h2 style="font-size:18px">No system to connect? Nothing to set up.</h2><div class="muted small">Use the Freight tab: claim pieces at a gateway, fly them with your own pilots and ACARS, press Delivered.</div></div><button class="btn" id="goFreight">Open the Freight tab</button></div></div>`;
@@ -301,6 +306,9 @@ async function connectionTab() {
     catch (e) { toast(e.message, 7000); }
   };
   $("#newHook").onclick = async () => { try { await api("/api/my/hook", { new: true }); toast("New webhook address made. Paste it into your system."); connectionTab(); } catch (e) { toast(e.message, 7000); } };
+  $("#rf").onsubmit = async (e) => { e.preventDefault(); const h = $("#rh").value.trim(); if (!h) return;
+    try { await api("/api/my/hook", { relay: h }); toast("Relay on. A test message was posted to your Discord."); connectionTab(); } catch (err) { toast(err.message, 7000); } };
+  if ($("#rmRelay")) $("#rmRelay").onclick = async () => { try { await api("/api/my/hook", { relay: "" }); toast("Relay off."); connectionTab(); } catch (e) { toast(e.message); } };
   $("#auto").onchange = async (e) => { try { await api("/api/my/hook", { auto: e.target.checked }); toast(e.target.checked ? "Automatic delivery is on." : "Automatic delivery is off."); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; } };
 }
 
