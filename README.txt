@@ -87,7 +87,10 @@ WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
    Bridge gives each member a webhook address that looks like a Discord one.
    When a "landed" message arrives, the Bridge reads the flight (flight number,
    departure, arrival) and finds that member's claimed shipments for that
-   airport. Automatic delivery starts OFF: messages are only recorded, so you
+   airport. One report delivers only the pieces claimed for that flight
+   number; if none recorded one, those held by a pilot whose ID is in the
+   report; otherwise just the oldest claim on that route. (A crew-page claim
+   can carry an optional flight number for exactly this.) Automatic delivery starts OFF: messages are only recorded, so you
    can check the Bridge reads them right before switching it on.
 
    One time, on the live database (adds the columns and table):
