@@ -290,7 +290,7 @@ async function connectionTab() {
         <td><span class="st ${e.kind === "landed" || e.kind === "filed" ? "ok" : String(e.kind).startsWith("refused") ? "held" : "off"}">${esc(e.kind === "other" ? "not a flight" : e.kind)}</span> ${esc(e.flight)} ${e.dep || e.arr ? `<span class="route">${esc(e.dep || "?")} → ${esc(e.arr || "?")}</span>` : ""}</td>
         <td class="small">${e.delivered.length ? `<span class="st ok">Delivered ${e.delivered.length}</span>` : e.matches.length ? `Matches ${e.matches.map(esc).join(", ")}` : "No claimed freight for it"}</td></tr>`).join("")}</table></div>`
         : `<div class="empty small">Nothing received yet. Send a test from your system, then reload this page.</div>`}
-      <label class="switch"><input type="checkbox" id="auto" ${c.hook_auto ? "checked" : ""}><span><b>Deliver automatically</b><br><span class="small muted">When a landing matches freight you've claimed (same gateway and destination), mark it delivered without clicking. Turn it on once real landings read right above.</span></span></label></div>
+      <label class="switch"><input type="checkbox" id="auto" ${c.hook_auto ? "checked" : ""}><span><b>Deliver automatically</b><br><span class="small muted">When a landing matches freight you've claimed (same gateway and destination), mark it delivered without clicking: the pieces claimed for that flight number, or else those held by a pilot named in the report, or else just the oldest one on that route. Turn it on once real landings read right above.</span></span></label></div>
   </div>
   <div id="crewCard" style="margin-top:16px"></div>
   <div class="card navy" style="margin-top:16px"><div class="row"><div style="flex:1;min-width:240px"><h2 style="font-size:18px">No system to connect? Nothing to set up.</h2><div class="muted small">Use the Freight tab: claim pieces at a gateway, fly them with your own pilots and ACARS, press Delivered.</div></div><button class="btn" id="goFreight">Open the Freight tab</button></div></div>`;
@@ -405,6 +405,7 @@ async function crewPage(code) {
     <div class="stack"><div class="card blue" id="claimBox"><h2>Claim a piece</h2><p class="muted small" style="margin:6px 0 0">${d.crew_ready ? "Pick a piece on the left, then enter your pilot ID and your airline's crew code." : `${esc(d.member.name)} hasn't set a crew code yet. Ask your airline's staff.`}</p>
       <form id="crewForm"><div class="field"><label class="lbl" for="pid">Your ${esc(d.member.code)} pilot ID</label><input id="pid" value="${esc(saved.pilot || "")}" placeholder="${esc(d.member.code)}0012" required autocomplete="username"></div>
         <div class="field"><label class="lbl" for="ccode">Crew code</label><input id="ccode" type="password" value="${esc(saved.code || "")}" required autocomplete="current-password"></div>
+        <div class="field"><label class="lbl" for="cflt">Flight number <span class="muted" style="font-weight:400">(optional)</span></label><input id="cflt" placeholder="${esc(d.member.code)}412" maxlength="12" autocomplete="off"><div class="small muted" style="margin-top:4px">With it, your flight's landing report marks exactly this piece delivered.</div></div>
         <label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="remember" ${saved.pilot ? "checked" : ""}> Remember on this computer</label>
         <input type="hidden" id="pickId"><div id="picked" class="notice" hidden></div>
         <button class="btn" type="submit" style="margin-top:14px;width:100%" ${d.crew_ready ? "" : "disabled"}>Claim for my flight</button><div class="err" id="crewErr" role="alert"></div></form></div>
@@ -419,7 +420,7 @@ async function crewPage(code) {
     e.preventDefault(); $("#crewErr").textContent = "";
     const id = $("#pickId").value; if (!id) { $("#crewErr").textContent = "Pick a piece on the left first."; return; }
     try {
-      const r = await api(`/api/crew/${code}/claim/${encodeURIComponent(id)}`, { pilot: $("#pid").value, code: $("#ccode").value }); remember();
+      const r = await api(`/api/crew/${code}/claim/${encodeURIComponent(id)}`, { pilot: $("#pid").value, code: $("#ccode").value, flight: $("#cflt").value }); remember();
       const x = r.shipment;
       $("#claimDone").innerHTML = `<div class="card green"><span class="lbl" style="color:var(--ok)">Claimed · held for ${esc(x.carrier_pilot)}${d.giveback_hours ? ` for ${d.giveback_hours} h` : ""}</span>
         <ol style="margin:8px 0 0;padding-left:18px;line-height:1.75"><li>Book a charter in ${esc(d.member.name)}'s system: <b class="route">${esc(x.gateway)} → ${esc(x.dest)}</b>, ${fmt(x.lb)} lb cargo.</li><li>Fly it with your usual ACARS.</li>

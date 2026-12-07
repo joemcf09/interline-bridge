@@ -180,6 +180,25 @@ assert.match(del.history.at(-1).detail, /ARC412 landed PAYA \(webhook\)/);
 await hookPost(landed);
 assert.deepEqual((await call('GET', '/api/admin/hooks?code=ARC', undefined, ADMIN)).data.events[0].delivered, [], 'delivered once only');
 
+// one report delivers only its own pieces: three ARC pilots each hold a piece on the same route
+await PAC.post('/api/v1/shipments', { shipments: [
+  { ref: 'ARC-M1', gateway: 'PANC', dest: 'PAYA', description: 'Clinic supplies', lb: 140 },
+  { ref: 'ARC-M2', gateway: 'PANC', dest: 'PAYA', description: 'School books', lb: 300 },
+  { ref: 'ARC-M3', gateway: 'PANC', dest: 'PAYA', description: 'Hardware', lb: 260 }] });
+await ARC.post('/api/v1/shipments/PAC-ARC-M1/claim', { pilot: 'ARC0001', flight: 'ARC 500' });
+await ARC.post('/api/v1/shipments/PAC-ARC-M2/claim', { pilot: 'ARC0002' });
+await ARC.post('/api/v1/shipments/PAC-ARC-M3/claim', { pilot: 'ARC0003' });
+const st = (id) => db.prepare('SELECT status FROM shipments WHERE id=?').get(id).status;
+await hookPost({ content: 'ARC500 landed PANC → PAYA' });
+assert.deepEqual([st('PAC-ARC-M1'), st('PAC-ARC-M2'), st('PAC-ARC-M3')], ['delivered', 'claimed', 'claimed'], 'a flight number delivers the piece claimed for that flight only');
+await hookPost({ embeds: [{ title: 'PIREP filed', description: 'ARC77 PANC → PAYA', fields: [{ name: 'Pilot', value: 'ARC0003 Sam' }] }] });
+assert.deepEqual([st('PAC-ARC-M2'), st('PAC-ARC-M3')], ['claimed', 'delivered'], 'otherwise the piece held by the pilot named in the report');
+await call('POST', '/api/admin/members/hook', { code: 'ARC', auto: true }, ADMIN);
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'ARC-M4', gateway: 'PANC', dest: 'PAYA', description: 'Fuel filters', lb: 90 }] });
+await ARC.post('/api/v1/shipments/PAC-ARC-M4/claim', { pilot: 'ARC0004' });
+await hookPost({ embeds: [{ title: 'ARC88 landed', fields: [{ name: 'Arrival', value: 'PAYA' }] }] });   // no flight match, no pilot, not even a departure
+assert.deepEqual([st('PAC-ARC-M2'), st('PAC-ARC-M4')], ['delivered', 'claimed'], 'otherwise only the oldest claim, never every piece on the route');
+
 // multipart, as Discord clients send with files
 const fd = new FormData(); fd.append('payload_json', JSON.stringify({ content: 'ARC9 landed PANC-PAYA' }));
 const mp = await worker.fetch(new Request('https://bridge.test' + hookPath, { method: 'POST', body: fd }), env);
@@ -366,7 +385,8 @@ cp = (await call('GET', '/api/public/crew/ARC')).data;
 assert.ok(cp.taken.some((x) => x.id === 'PAC-NET-1' && x.pilot === 'ARC0012' && x.due), 'shows as taken, with a due time');
 assert.equal((await crewPost('release', 'PAC-NET-1', { pilot: 'ARC0099', code: 'moose-river-412' })).status, 409, 'only that pilot gives it back');
 assert.equal((await crewPost('release', 'PAC-NET-1', { pilot: 'ARC0012', code: 'moose-river-412' })).status, 200);
-await crewPost('claim', 'PAC-NET-1', { pilot: 'ARC0012', code: 'moose-river-412' });
+cl = await crewPost('claim', 'PAC-NET-1', { pilot: 'ARC0012', code: 'moose-river-412', flight: 'arc 412' });
+assert.equal(cl.data.shipment.carrier_flight, 'ARC412', 'a crew-page claim can carry the flight number, for exact automatic delivery');
 assert.equal((await worker.fetch(new Request('https://bridge.test/api/crew/ARC/claim/PAC-NET-1', { method: 'POST', body: '{}' }), env)).status, 404, 'needs the X-Interline header');
 
 // the hourly job: give-back after 72 h, digest for an airline on digests

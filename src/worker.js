@@ -284,6 +284,26 @@ function readFlight(msg) {
   return { kind, flight: flight.slice(0, 20), dep, arr };
 }
 
+// Which of an airline's claims one flight report delivers. A report names a flight and a route, not a shipment, and an
+// airline can hold several pieces on the same route for different pilots, so one landing must not deliver them all:
+//   1. the pieces claimed for this flight number, when the claim recorded one;
+//   2. otherwise the pieces held by a pilot whose ID appears in the report;
+//   3. otherwise only the oldest claim on that route (the rest wait for their own flights, or for Delivered by hand).
+const normFlight = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function pickDeliveries(claims, f, text) {
+  if (!claims.length) return [];
+  const flt = normFlight(f.flight);
+  if (flt) {
+    const byFlight = claims.filter((c) => normFlight(c.carrier_flight) === flt);
+    if (byFlight.length) return byFlight.map((c) => c.id);
+  }
+  const U = String(text || "").toUpperCase();
+  const byPilot = claims.filter((c) => c.carrier_pilot && c.carrier_pilot.length >= 3
+    && new RegExp(`(^|[^A-Z0-9])${c.carrier_pilot.replace(/[^A-Z0-9_-]/g, "")}([^A-Z0-9]|$)`).test(U));
+  if (byPilot.length) return byPilot.map((c) => c.id);
+  return [claims[0].id];
+}
+
 async function hookMessage(request) {
   const type = request.headers.get("content-type") || "";
   if (type.includes("multipart/form-data")) {
@@ -329,10 +349,10 @@ async function webhook(request, env, url, code, token) {
   const f = readFlight(got.msg);
   let matches = [];
   if (f.arr && (f.kind === "landed" || f.kind === "filed")) {
-    const { results } = await env.DB.prepare(`SELECT id FROM shipments WHERE status = 'claimed' AND carrier_va = ? AND dest = ?
+    const { results } = await env.DB.prepare(`SELECT id, carrier_flight, carrier_pilot FROM shipments WHERE status = 'claimed' AND carrier_va = ? AND dest = ?
                                               ${f.dep ? "AND gateway = ?" : ""} ORDER BY claimed_at LIMIT 50`)
       .bind(...(f.dep ? [code, f.arr, f.dep] : [code, f.arr])).all();
-    matches = results.map((r) => r.id);
+    matches = pickDeliveries(results, f, String(got.raw || ""));   // the whole message, so a pilot ID anywhere in it counts
   }
   const delivered = [];
   if (who.hook_auto && matches.length) {
@@ -862,10 +882,11 @@ async function crewAction(request, env, code, id, action) {
     if (s.from_va === code) return err("This is your own airline's shipment; another member flies it onward.", 409);
     const gws = parseNet(m.network).gateways;
     if (Object.keys(gws).length && !(s.gateway in gws)) return err(`${s.gateway} isn't one of your airline's gateways.`, 409);
-    const r = await env.DB.prepare(`UPDATE shipments SET status='claimed', carrier_va=?, carrier_pilot=?, carrier_flight='', claimed_at=?, updated=?
-                                    WHERE id=? AND status='waiting'`).bind(code, pilot, t, t, id).run();
+    const flight = normFlight(b.flight).slice(0, 12);   // optional: lets a flight report deliver exactly this piece
+    const r = await env.DB.prepare(`UPDATE shipments SET status='claimed', carrier_va=?, carrier_pilot=?, carrier_flight=?, claimed_at=?, updated=?
+                                    WHERE id=? AND status='waiting'`).bind(code, pilot, flight, t, t, id).run();
     if (!r.meta.changes) return err("Someone just took it. Pick another one.", 409);
-    await event(env, id, code, "claimed", `${pilot} (crew page)`);
+    await event(env, id, code, "claimed", `${[pilot, flight].filter(Boolean).join(" · ")} (crew page)`);
   } else {
     if (s.status !== "claimed" || s.carrier_va !== code || s.carrier_pilot !== pilot) return err("It isn't held for you.", 409);
     await env.DB.prepare(`UPDATE shipments SET status='waiting', carrier_va='', carrier_pilot='', carrier_flight='', claimed_at='', updated=? WHERE id=?`).bind(t, id).run();
