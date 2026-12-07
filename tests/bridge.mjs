@@ -356,8 +356,17 @@ assert.ok(!JSON.stringify(db.prepare("SELECT * FROM members WHERE code='ARC'").g
 assert.equal((await web('POST', '/api/my/crew/test', {}, 'arc3')).status, 200);
 assert.equal(posted.at(-1).url, HOOK);
 
-// relay: ARC's system posts to one Discord webhook only, so the Bridge posts each message on to ARC's own channel
 const hookPost2 = (msg) => call('POST', new URL(hk2.data.url).pathname, msg);
+// phpVMS v7's own "PIREP filed" post (Broadcast/PirepFiled): its Flight Time field is not the flight number
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'PV-1', gateway: 'PANC', dest: 'PABE', description: 'Clinic supplies', lb: 120 }] });
+await ARC.post('/api/v1/shipments/PAC-PV-1/claim', { pilot: 'ARC0007', flight: 'ARC9002' });
+await hookPost2({ embeds: [{ title: 'Flight ARC9002 Filed', author: { name: 'ARC0007 - Gene P' }, fields: [
+  { name: 'Dep.Airport', value: 'PANC', inline: true }, { name: 'Arr.Airport', value: 'PABE', inline: true },
+  { name: 'Equipment', value: 'N412AR', inline: true }, { name: 'Flight Time', value: '1h 12m', inline: true }, { name: 'Distance', value: '346.21 nmi' }] }] });
+const pv = db.prepare("SELECT kind, flight, dep, arr, delivered FROM hook_events WHERE va='ARC' ORDER BY id DESC").get();
+assert.deepEqual({ ...pv }, { kind: 'filed', flight: 'ARC9002', dep: 'PANC', arr: 'PABE', delivered: '["PAC-PV-1"]' }, 'a phpVMS PIREP reads right and delivers its piece');
+
+// relay: ARC's system posts to one Discord webhook only, so the Bridge posts each message on to ARC's own channel
 const RELAY = 'https://discord.com/api/webhooks/223456789012/relayrelayrelayrelayrelay_ABCDE';
 assert.equal((await web('POST', '/api/my/hook', { relay: 'https://evil.example/hook' }, 'arc3')).status, 400, 'only Discord webhooks');
 posted.length = 0;
