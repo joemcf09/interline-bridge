@@ -297,7 +297,8 @@ function readFlight(msg) {
   if (typeof msg._type === "string" && msg._data && typeof msg._data === "object") return readFsHub(msg);
   const { text, fields } = hookText(msg);
   const clean = (v) => v.replace(/[*_`~|>]/g, "").toUpperCase();
-  const field = (re) => { const f = fields.find(([n]) => re.test(n)); return f ? clean(f[1]) : ""; };
+  // phpVMS sends bold labels ("**Dep.Airport**"), so markdown is stripped from the name before matching it
+  const field = (re) => { const f = fields.find(([n]) => re.test(n.replace(/[*_`~|>]/g, ""))); return f ? clean(f[1]) : ""; };
   const apt = (v) => { const m = v && v.match(new RegExp(`\\b(${APT})\\b`)); return m ? m[1] : ""; };
   let dep = apt(field(/^\s*(dep|departure|origin|from)\b/i)), arr = apt(field(/^\s*(arr|arrival|destination|dest|to)\b/i));
   if (!dep || !arr) {
@@ -322,11 +323,19 @@ function readFlight(msg) {
 //   3. otherwise only the oldest claim on that route (the rest wait for their own flights, or for Delivered by hand).
 // a phpVMS leg suffix ("FA3835/L.2") is the same flight: compared without it
 const normFlight = (v) => String(v || "").split("/")[0].toUpperCase().replace(/[^A-Z0-9]/g, "");
+// A pilot often types just the number when claiming ("8066") while the report says "FA8066": same flight.
+const sameFlight = (claim, report) => {
+  const a = normFlight(claim), b = normFlight(report);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const num = (v) => v.replace(/^[A-Z]+/, "");
+  return (/^\d+[A-Z]?$/.test(a) || /^\d+[A-Z]?$/.test(b)) && num(a) === num(b);
+};
 function pickDeliveries(claims, f, text) {
   if (!claims.length) return [];
   const flt = normFlight(f.flight);
   if (flt) {
-    const byFlight = claims.filter((c) => normFlight(c.carrier_flight) === flt);
+    const byFlight = claims.filter((c) => sameFlight(c.carrier_flight, flt));
     if (byFlight.length) return byFlight.map((c) => c.id);
   }
   const U = String(text || "").toUpperCase();
