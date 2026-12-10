@@ -376,6 +376,22 @@ await hookPost2({ embeds: [{ title: 'Flight ARC9002 Filed', author: { name: 'ARC
 const pv = db.prepare("SELECT kind, flight, dep, arr, delivered FROM hook_events WHERE va='ARC' ORDER BY id DESC").get();
 assert.deepEqual({ ...pv }, { kind: 'filed', flight: 'ARC9002', dep: 'PANC', arr: 'PABE', delivered: '["PAC-PV-1"]' }, 'a phpVMS PIREP reads right and delivers its piece');
 
+// FreedomAir's real phpVMS post (FA8066, 8 Dec): bold labels ("**Dep.Airport**"), and the pilot typed only "8066" when claiming
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'FA-0', gateway: 'PANC', dest: 'PAOM', description: 'Parts', lb: 70 },
+  { ref: 'FA-1', gateway: 'PANC', dest: 'PAOM', description: 'Mail', lb: 60 }] });
+await ARC.post('/api/v1/shipments/PAC-FA-0/claim', { pilot: 'ARC0031' });            // older: the fallback would pick this one
+await ARC.post('/api/v1/shipments/PAC-FA-1/claim', { pilot: 'ARC0032', flight: '8066' });
+await hookPost2({ embeds: [{ type: 'rich', color: 747043, title: 'Flight ARC8066 Filed', url: null, description: '',
+  thumbnail: { url: 'https://crewops.example/uploads/avatars/ARC114.jpg' }, author: { name: 'ARC114 - Dan E', url: 'https://crewops.example/profile/17' },
+  timestamp: '2026-12-08T22:26:10.994963Z', fields: [
+  { name: '**Dep.Airport**', value: 'PANC', inline: true }, { name: '**Arr.Airport**', value: 'PAOM', inline: true },
+  { name: '**Equipment**', value: 'N737FA (B737)', inline: true }, { name: '**Flight Time**', value: '4h 36m', inline: true },
+  { name: '**Distance**', value: '2389.26 mi', inline: true }] }] });
+const fa = db.prepare("SELECT kind, flight, dep, arr, delivered FROM hook_events WHERE va='ARC' ORDER BY id DESC").get();
+assert.deepEqual({ ...fa }, { kind: 'filed', flight: 'ARC8066', dep: 'PANC', arr: 'PAOM', delivered: '["PAC-FA-1"]' },
+  'bold phpVMS labels are read, and a claim typed "8066" matches the report\'s ARC8066');
+assert.equal(db.prepare("SELECT status FROM shipments WHERE id='PAC-FA-0'").get().status, 'claimed', 'the other piece waits for its own flight');
+
 // relay: ARC's system posts to one Discord webhook only, so the Bridge posts each message on to ARC's own channel
 const RELAY = 'https://discord.com/api/webhooks/223456789012/relayrelayrelayrelayrelay_ABCDE';
 assert.equal((await web('POST', '/api/my/hook', { relay: 'https://evil.example/hook' }, 'arc3')).status, 400, 'only Discord webhooks');
