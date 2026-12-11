@@ -57,7 +57,7 @@ a{color:var(--navy)}
 const P = {
   nexus: { name: "Nexus", have: ["Manual", "Webhook"], not: "API: needs a Nexus mod", steps: [
     "Do the four steps under “Every airline starts here” below.",
-    "In Nexus, add the free <b>Discord alerts</b> mod. On <b>ACARS Landed</b>, paste your Bridge webhook address (Connection › Webhook address) into <b>Webhook Override</b>, then press <b>Save Event</b>.",
+    "In Nexus, add the free <b>Discord alerts</b> mod. On <b>ACARS Flight Completed</b>, paste your Bridge webhook address (Connection › Webhook address) into <b>Webhook Override</b>, tick <b>Enabled</b> and press <b>Save Event</b>. (Use Flight Completed, not ACARS Landed: Landed doesn't fire for every ACARS.) Then put your Discord webhook in <b>Keep your Discord flight feed</b> on the Connection page, so your channel still gets the post.",
     "Fly one leg. On the Bridge's Connection page, check that the landing shows under “Last messages” with the right airports, then switch on <b>Deliver automatically</b>.",
     "Let your pilots book their own charters in Nexus, so they can fly a claimed piece without staff."],
     note: "Arctic Air and Pacific Northwest Cargo run Nexus and are testing this now. The “Send Event Test” button may go to your main Discord webhook instead of the override; a real landing is the true test." },

@@ -100,7 +100,8 @@ WEBHOOK ADDRESS FOR NEXUS AND OTHER "DISCORD ONLY" SYSTEMS
    For each member that needs one (example: Arctic Air). Add the member first
    (step 6 above, code ARC), then get its address. It is printed ONCE:
      curl.exe -X POST https://bridge.pac-va.com/api/admin/members/hook -H "X-Admin-Key: YOUR-ADMIN-KEY" -H "Content-Type: application/json" -d "{\"code\":\"ARC\"}"
-   They paste it into the override for "ACARS Landed" and press Send Event Test.
+   They paste it into the override for "ACARS Flight Completed" (not "ACARS Landed",
+   which doesn't fire for every ACARS) and press Send Event Test.
 
    See what arrived and how the Bridge read it:
      curl.exe https://bridge.pac-va.com/api/admin/hooks?code=ARC -H "X-Admin-Key: YOUR-ADMIN-KEY"
