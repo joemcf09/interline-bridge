@@ -260,7 +260,9 @@ async function act(request, env, me, id, action, via = "api") {
 
 // ------------------------------------------------------------ Discord-style webhooks
 const HOOK_BIG = 8 * 1024 * 1024;   // FSHub's flight.completed carries the whole flight path
-const APT = "[A-Z][A-Z0-9]{3}";
+// An airport code in a flight report: ICAO (PANC) or a 3-character local code with a digit in it (RK1, A69, 3AK), which
+// members list for Alaska strips. Plain 3-letter words ("THE", "SEA") aren't codes, so a 3-character one needs a digit.
+const APT = "[A-Z][A-Z0-9]{3}|(?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3}";
 
 // Every piece of text in a Discord message: content, embed titles, descriptions, fields, author and footer.
 function hookText(msg) {
@@ -282,7 +284,7 @@ function hookText(msg) {
 function readFsHub(msg) {
   const t = String(msg._type || ""), d = msg._data || {}, plan = d.plan || {};
   const kind = { "flight.arrived": "landed", "flight.completed": "filed", "flight.departed": "started" }[t] || "other";
-  const icao = (v) => (typeof v === "string" && new RegExp(`^${APT}$`).test(v.toUpperCase()) ? v.toUpperCase() : "");
+  const icao = (v) => (typeof v === "string" && new RegExp(`^(?:${APT})$`).test(v.toUpperCase()) ? v.toUpperCase() : "");
   const at = icao((d.airport || {}).icao);
   const dep = icao(plan.departure || plan.icao_dep || (d.departure || {}).icao) || (kind === "started" ? at : "");
   const arr = (kind === "landed" ? at : "") || icao(plan.arrival || plan.icao_arr || ((d.arrival || {}).icao)) || (kind === "landed" ? at : "");

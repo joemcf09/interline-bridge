@@ -392,6 +392,22 @@ assert.deepEqual({ ...fa }, { kind: 'filed', flight: 'ARC8066', dep: 'PANC', arr
   'bold phpVMS labels are read, and a claim typed "8066" matches the report\'s ARC8066');
 assert.equal(db.prepare("SELECT status FROM shipments WHERE id='PAC-FA-0'").get().status, 'claimed', 'the other piece waits for its own flight');
 
+// Arctic Air's PAFA -> RK1 (10 Dec): Kavik's code is 3 characters, and the report wasn't read with an arrival
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'RK1-1', gateway: 'PAFA', dest: 'RK1', description: 'Camp supplies', lb: 300 },
+  { ref: 'A69-1', gateway: 'PAFA', dest: 'A69', description: 'Mail', lb: 40 }] });
+await ARC.post('/api/v1/shipments/PAC-RK1-1/claim', { pilot: 'ARC0007' });
+await ARC.post('/api/v1/shipments/PAC-A69-1/claim', { pilot: 'ARC0008' });
+await hookPost2({ embeds: [{ title: 'ACARS Flight Completed', description: 'AAC-2008 landed',
+  fields: [{ name: 'Departure', value: 'PAFA' }, { name: 'Arrival', value: 'Kavik River (RK1)' }] }] });
+let lev = db.prepare("SELECT kind, dep, arr, delivered FROM hook_events WHERE va='ARC' ORDER BY id DESC").get();
+assert.deepEqual({ ...lev }, { kind: 'landed', dep: 'PAFA', arr: 'RK1', delivered: '["PAC-RK1-1"]' }, 'a 3-character local code like RK1 is read and delivers');
+await hookPost2({ content: 'AAC-2009 completed PAFA → A69' });
+lev = db.prepare("SELECT dep, arr, delivered FROM hook_events WHERE va='ARC' ORDER BY id DESC").get();
+assert.deepEqual({ ...lev }, { dep: 'PAFA', arr: 'A69', delivered: '["PAC-A69-1"]' }, 'a local code is read from plain text too');
+await hookPost2({ content: 'Flight AAC2010 completed, see you at the SEA side' });
+lev = db.prepare("SELECT arr FROM hook_events WHERE va='ARC' ORDER BY id DESC").get();
+assert.equal(lev.arr, '', 'ordinary 3-letter words are not airport codes');
+
 // relay: ARC's system posts to one Discord webhook only, so the Bridge posts each message on to ARC's own channel
 const RELAY = 'https://discord.com/api/webhooks/223456789012/relayrelayrelayrelayrelay_ABCDE';
 assert.equal((await web('POST', '/api/my/hook', { relay: 'https://evil.example/hook' }, 'arc3')).status, 400, 'only Discord webhooks');
