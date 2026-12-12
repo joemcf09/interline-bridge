@@ -102,6 +102,21 @@ assert.equal((await HER.post('/api/v1/shipments/PAC-X-1/deliver')).status, 409);
 assert.equal((await HER.post('/api/v1/shipments/PAC-X-1/release')).status, 409);
 assert.equal((await HER.post('/api/v1/shipments/PAC-PRA-48213-1/deliver')).status, 409, 'nor something already delivered');
 
+// ------------------------------------------------ withdraw: the sender takes back a piece nobody has claimed yet
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'W-1', gateway: 'PANC', dest: 'PAGA', description: 'Handed over too early', lb: 250 },
+  { ref: 'W-2', gateway: 'PANC', dest: 'PABE', description: 'Already claimed', lb: 180 }] });
+assert.equal((await HER.post('/api/v1/shipments/PAC-W-1/withdraw')).status, 403, 'only the sender can withdraw');
+r = await PAC.post('/api/v1/shipments/PAC-W-1/withdraw');
+assert.equal(r.status, 200, 'the sender withdraws a waiting piece');
+assert.equal((await PAC.get('/api/v1/shipments/PAC-W-1')).status, 404, 'it is gone');
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE shipment_id='PAC-W-1'").get().n, 0, 'with its history');
+assert.ok(!(await PRA.get('/api/v1/shipments/waiting?gateway=PANC')).data.shipments.some((x) => x.id === 'PAC-W-1'), 'and off the board');
+await PRA.post('/api/v1/shipments/PAC-W-2/claim');
+assert.equal((await PAC.post('/api/v1/shipments/PAC-W-2/withdraw')).status, 409, 'not once someone has claimed it');
+assert.equal((await PAC.post('/api/v1/shipments/PAC-NOPE/withdraw')).status, 404);
+await PAC.post('/api/v1/shipments', { shipments: [{ ref: 'W-1', gateway: 'PANC', dest: 'PAGA', description: 'Handed over for real', lb: 250 }] });
+assert.equal((await PAC.get('/api/v1/shipments/PAC-W-1')).data.shipment.status, 'waiting', 'the same reference can be handed over again');
+
 // ------------------------------------------------ PAC sees what happened to its freight
 const s = await PAC.get('/api/v1/shipments/sent');
 const byId = Object.fromEntries(s.data.shipments.map((x) => [x.id, x]));
@@ -288,6 +303,8 @@ assert.ok(fr.waiting.some((x) => x.id === 'PAC-PNW-T1') && !fr.waiting.some((x) 
 assert.ok(fr.sent.some((x) => x.id === 'PNW-PNW-1'), 'your own handovers are under Sent');
 assert.ok(fr.gateways.some((g) => g.gateway === 'PANC'));
 assert.equal((await web('POST', '/api/my/shipments/PAC-PNW-T1/claim', { pilot: 'PNW0001' }, 'eddie')).status, 200);
+await web('POST', '/api/my/handover', { shipments: [{ ref: 'PNW-W', gateway: 'PANC', dest: 'PAOT', description: 'Too early', lb: 30 }] }, 'eddie');
+assert.equal((await web('POST', '/api/my/shipments/PNW-PNW-W/withdraw', {}, 'eddie')).status, 200, 'withdraw works from the airline page');
 fr = (await web('GET', '/api/my/freight', undefined, 'eddie')).data;
 assert.ok(fr.carrying.some((x) => x.id === 'PAC-PNW-T1'));
 const dd = await web('POST', '/api/my/shipments/PAC-PNW-T1/deliver', { flight: 'PNW300' }, 'eddie');

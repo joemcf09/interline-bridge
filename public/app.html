@@ -224,15 +224,21 @@ async function freightTab() {
           <td><button class="btn sm" data-claim="${esc(x.id)}">Claim</button></td></tr>`).join("")}</table></div>`
         : `<div class="empty">Nothing waiting${S.gw ? ` at ${esc(S.gw)}` : ""} right now.</div>`}</div>
     <div class="card navy"><div class="row"><h2>Handed over by ${esc(S.me.member.code)}</h2><button class="btn ghost sm" style="margin-left:auto" data-go="handover">Hand something over</button></div>
-      ${d.sent.length ? `<div class="tablebox"><table><tr><th>Piece</th><th>Route</th><th>Status</th><th>Carried by</th><th>Updated</th></tr>
+      ${d.sent.length ? `<div class="tablebox"><table><tr><th>Piece</th><th>Route</th><th>Status</th><th>Carried by</th><th>Updated</th><th></th></tr>
         ${d.sent.map((x) => `<tr><td><b>${esc(x.description)}</b><div class="small muted">${esc(x.ref)}</div></td><td class="route">${esc(x.gateway)} → ${esc(x.dest)}</td><td>${statusPill(x.status)}</td>
-          <td>${esc(x.carrier_va || "–")}${x.carrier_flight ? ` · ${esc(x.carrier_flight)}` : ""}</td><td>${when(x.updated)}</td></tr>`).join("")}</table></div>`
+          <td>${esc(x.carrier_va || "–")}${x.carrier_flight ? ` · ${esc(x.carrier_flight)}` : ""}</td><td>${when(x.updated)}</td>
+          <td>${x.status === "waiting" ? `<button class="btn ghost sm" data-withdraw="${esc(x.id)}" title="Take it back while nobody has claimed it: handed over too early or at the wrong gateway">Withdraw</button>` : ""}</td></tr>`).join("")}</table></div>
+        <p class="small muted" style="margin:8px 0 0">Handed something over too early or at the wrong gateway? Withdraw it while it's still waiting, then hand it over again when it's really there.</p>`
         : `<div class="empty">Nothing handed over in the last 30 days.</div>`}</div></div>`;
   pane.querySelectorAll("[data-gw]").forEach((b) => b.onclick = () => { S.gw = b.dataset.gw; freightTab(); });
   pane.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => { history.pushState(null, "", `/app/${b.dataset.go}`); memberPage(); });
   const act = async (id, what, body, msg) => { try { await api(`/api/my/shipments/${encodeURIComponent(id)}/${what}`, body || {}); toast(msg); freightTab(); } catch (e) { toast(e.message, 7000); } };
   pane.querySelectorAll("[data-claim]").forEach((b) => b.onclick = () => act(b.dataset.claim, "claim", {}, "Claimed. It's under Carrying now."));
   pane.querySelectorAll("[data-release]").forEach((b) => b.onclick = () => act(b.dataset.release, "release", {}, "Given back. It's waiting again for anyone."));
+  pane.querySelectorAll("[data-withdraw]").forEach((b) => b.onclick = () => {
+    if (b.dataset.sure) return act(b.dataset.withdraw, "withdraw", {}, "Withdrawn. It's off the board; hand it over again when it's really there.");
+    b.dataset.sure = "1"; b.textContent = "Sure? Withdraw"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Withdraw"; }, 4000);
+  });
   pane.querySelectorAll("[data-deliver]").forEach((b) => b.onclick = () => act(b.dataset.deliver, "deliver", { flight: pane.querySelector(`[data-flight="${CSS.escape(b.dataset.deliver)}"]`)?.value || "" }, "Delivered. The airline that sent it sees it now."));
 }
 
