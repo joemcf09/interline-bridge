@@ -14,6 +14,7 @@
 //   POST /api/v1/shipments/:id/claim    {pilot?, flight?}  "we'll take it"
 //   POST /api/v1/shipments/:id/release                     give a claimed piece back
 //   POST /api/v1/shipments/:id/deliver  {pilot?, flight?}  delivered (claims it first if nobody had)
+//   POST /api/v1/shipments/:id/withdraw                    take back a piece you handed over, while nobody has claimed it
 //   GET  /api/v1/network   POST /api/v1/network {gateways: {PANC: ["PALJ"], KCVG: []}}  this member's gateways (empty list: anywhere)
 // Discord-style webhook (for VA systems that only speak Discord, like Nexus's "Discord alerts" mod):
 //   POST /api/webhooks/<CODE>/<hook token>       a Discord webhook message (JSON or multipart payload_json).
@@ -256,6 +257,19 @@ async function act(request, env, me, id, action, via = "api") {
   if (!r.meta.changes) return err("Someone else just took it.", 409);
   await event(env, id, me.code, "delivered", [pilot || s.carrier_pilot, flight || s.carrier_flight].filter(Boolean).join(" · "));
   return one(id, env);
+}
+
+// The airline that handed a piece over takes it back, while it's still waiting (handed over too early, wrong gateway).
+// The piece and its history are deleted, so the same reference can be handed over again later.
+async function withdraw(env, me, id) {
+  const s = await env.DB.prepare("SELECT * FROM shipments WHERE id = ?").bind(id).first();
+  if (!s) return err("No such shipment.", 404);
+  if (s.from_va !== me.code) return err("Only the airline that handed it over can withdraw it.", 403);
+  if (s.status !== "waiting") return err(`It's already ${s.status} by ${s.carrier_va || "another member"}, so it can't be withdrawn now.`, 409);
+  const r = await env.DB.prepare("DELETE FROM shipments WHERE id = ? AND from_va = ? AND status = 'waiting'").bind(id, me.code).run();
+  if (!r.meta.changes) return err("Someone just claimed it, so it can't be withdrawn now.", 409);
+  await env.DB.prepare("DELETE FROM events WHERE shipment_id = ?").bind(id).run();
+  return json({ ok: true, withdrawn: id });
 }
 
 // ------------------------------------------------------------ Discord-style webhooks
@@ -695,6 +709,8 @@ async function myRoutes(request, env, url, path, me) {
   if (post && path === "/api/my/handover") return handOver(request, env, m);
   const act_ = path.match(/^\/api\/my\/shipments\/([A-Za-z0-9_.-]{1,48})\/(claim|release|deliver)$/);
   if (post && act_) return act(request, env, m, act_[1], act_[2], "manual");   // the member's own page
+  const wd = path.match(/^\/api\/my\/shipments\/([A-Za-z0-9_.-]{1,48})\/withdraw$/);
+  if (post && wd) return withdraw(env, m, wd[1]);
   if (get && path === "/api/my/connection") {
     const row = await env.DB.prepare("SELECT hook_hash, hook_token, hook_auto, key_set_at, last_api_at, relay_hook FROM members WHERE code = ?").bind(code).first();
     const { results } = await env.DB.prepare("SELECT at, kind, flight, dep, arr, delivered, matches, relayed FROM hook_events WHERE va = ? ORDER BY id DESC LIMIT 10").bind(code).all();
@@ -1069,8 +1085,9 @@ export default {
       if (get && path === "/api/v1/shipments/carrying") return carrying(env, me);
       if (get && path === "/api/v1/shipments/sent") return sent(url, env, me);
       if (get && path === "/api/v1/shipments/delivered") return delivered(url, env, me);
-      const m = path.match(/^\/api\/v1\/shipments\/([A-Za-z0-9_.-]{1,48})(?:\/(claim|release|deliver))?$/);
+      const m = path.match(/^\/api\/v1\/shipments\/([A-Za-z0-9_.-]{1,48})(?:\/(claim|release|deliver|withdraw))?$/);
       if (m && get && !m[2]) return one(m[1], env);
+      if (m && post && m[2] === "withdraw") return withdraw(env, me, m[1]);
       if (m && post && m[2]) return act(request, env, me, m[1], m[2]);
       return err("Not found.", 404);
     } catch (e) {
