@@ -79,7 +79,15 @@ assert.equal((await PAC.get('/api/v1/shipments/waiting')).data.shipments.length,
 assert.equal((await PAC.post('/api/v1/shipments/PAC-PRA-48213-1/claim')).status, 409, "PAC can't fly its own piece onward");
 r = await PRA.post('/api/v1/shipments/PAC-PRA-48213-1/claim', { pilot: 'PRA0002', flight: 'PRA112' });
 assert.equal(r.status, 200); assert.equal(r.data.shipment.status, 'claimed'); assert.equal(r.data.shipment.carrier_va, 'PRA');
-assert.equal((await PRA.get('/api/v1/shipments/carrying')).data.shipments.length, 1);
+let car = (await PRA.get('/api/v1/shipments/carrying')).data;
+assert.equal(car.shipments.length, 1);
+assert.equal(car.giveback_hours, 0); assert.equal(car.shipments[0].due, null, 'no give-back hours: no due time');
+db.prepare("UPDATE members SET giveback_hours = 48 WHERE code = 'PRA'").run();
+car = (await PRA.get('/api/v1/shipments/carrying')).data;
+assert.equal(car.giveback_hours, 48);
+assert.equal(Date.parse(car.shipments[0].due) - Date.parse(car.shipments[0].claimed_at), 48 * 3600e3, 'due is claim time plus give-back hours');
+assert.match(car.shipments[0].due, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, 'due is ISO UTC without milliseconds, like the other times');
+db.prepare("UPDATE members SET giveback_hours = 0 WHERE code = 'PRA'").run();
 assert.equal((await PRA.get('/api/v1/shipments/waiting')).data.shipments.length, 1, 'a claimed piece leaves the waiting list');
 r = await PRA.post('/api/v1/shipments/PAC-PRA-48213-1/release');
 assert.equal(r.data.shipment.status, 'waiting'); assert.equal(r.data.shipment.carrier_va, '');

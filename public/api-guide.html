@@ -27,7 +27,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 <tr><td><code>GET /api/v1/me</code></td><td>Which airline this key belongs to.</td></tr>
 <tr><td><code>POST /api/v1/shipments</code></td><td>Hand pieces over at a gateway. Body <code>{"shipments":[...]}</code>, up to 50. Repeat-safe: the same <code>ref</code> is the same shipment.</td></tr>
 <tr><td><code>GET /api/v1/shipments/waiting?gateway=PANC</code></td><td>Pieces other members left at a gateway (leave out <code>gateway</code> for all).</td></tr>
-<tr><td><code>GET /api/v1/shipments/carrying</code></td><td>Pieces you've claimed and not delivered.</td></tr>
+<tr><td><code>GET /api/v1/shipments/carrying</code></td><td>Pieces you've claimed and not delivered. Each has a <code>due</code> time: when it goes back on the board if it isn't delivered (claim time plus your give-back hours, also returned as <code>giveback_hours</code>). <code>due</code> is <code>null</code> when give-back is off.</td></tr>
 <tr><td><code>GET /api/v1/shipments/sent?since=ISO-time</code></td><td>Pieces you handed over, with their status.</td></tr>
 <tr><td><code>GET /api/v1/shipments/delivered?since=ISO-time</code></td><td>Pieces you carried and delivered, oldest first, with how each delivery was confirmed and, for FSHub, its flight and pilot IDs. See <a href="#delivered">Delivered feed</a>.</td></tr>
 <tr><td><code>GET /api/v1/shipments/{id}</code></td><td>One shipment and its history.</td></tr>
