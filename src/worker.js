@@ -7,7 +7,7 @@
 //   GET  /api/v1/me                              who this key belongs to
 //   POST /api/v1/shipments        {shipments:[]} hand pieces to the Bridge (repeat-safe: same ref = same shipment)
 //   GET  /api/v1/shipments/waiting?gateway=PANC  pieces other VAs left at a gateway
-//   GET  /api/v1/shipments/carrying              pieces this VA has claimed and not delivered yet
+//   GET  /api/v1/shipments/carrying              pieces this VA has claimed and not delivered yet, each with its due time
 //   GET  /api/v1/shipments/sent?since=ISO        pieces this VA handed over, with their status
 //   GET  /api/v1/shipments/delivered?since=ISO   pieces this VA delivered: how it was confirmed, FSHub flight and pilot IDs
 //   GET  /api/v1/shipments/:id                   one shipment and its history
@@ -178,10 +178,16 @@ async function waiting(url, env, me) {
   return json({ shipments: results.map(row) });
 }
 
+// Each piece's due time is when the hourly sweep gives it back to the board: claimed_at plus this member's give-back
+// hours (Connection page). null when give-back is off. Same rule as the crew page, so a module needn't read that page.
 async function carrying(env, me) {
   const { results } = await env.DB.prepare("SELECT * FROM shipments WHERE status = 'claimed' AND carrier_va = ? ORDER BY claimed_at")
     .bind(me.code).all();
-  return json({ shipments: results.map(row) });
+  const m = await env.DB.prepare("SELECT giveback_hours FROM members WHERE code = ?").bind(me.code).first();
+  const hours = (m && m.giveback_hours) || 0;
+  const due = (at) => hours && Date.parse(at)
+    ? new Date(Date.parse(at) + hours * 3600e3).toISOString().replace(/\.\d{3}Z$/, "Z") : null;
+  return json({ giveback_hours: hours, shipments: results.map((x) => ({ ...row(x), due: due(x.claimed_at) })) });
 }
 
 async function sent(url, env, me) {

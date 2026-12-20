@@ -61,6 +61,13 @@ const P = {
     "Fly one leg. On the Bridge's Connection page, check that the landing shows under “Last messages” with the right airports, then switch on <b>Deliver automatically</b>.",
     "Let your pilots book their own charters in Nexus, so they can fly a claimed piece without staff."],
     note: "Arctic Air and Pacific Northwest Cargo run Nexus and are testing this now. The “Send Event Test” button may go to your main Discord webhook instead of the override; a real landing is the true test." },
+  phpvms: { name: "phpVMS", have: ["Manual", "API"], steps: [
+    "Do the four steps under “Every airline starts here” below, and set your gateways, where you fly on to and your give-back time on the Connection page. The module reads them from there.",
+    "On Connection, create your <b>API key</b>.",
+    "Download <b>InterlineBridge-1.0.0.zip</b> from the <a href=\"https://github.com/stupnikov4-oss/phpvms-interlinebridge/releases/latest\" target=\"_blank\" rel=\"noopener\">module's latest release</a>. In phpVMS go to <b>Admin › Modules › Add New</b>, choose the zip and upload it, then finish the setup in its release notes and paste your Bridge API key into the module's admin page.",
+    "When a pilot books a cargo flight out of one of your gateways, the module claims the freight waiting there for that destination. It marks it delivered when the PIREP is accepted, and gives it back if the booking is dropped without a flight.",
+    "The module doesn't post to Discord. For freight alerts in your Discord, set up the Bridge's own Discord webhook on the Connection page."],
+    note: "Interline Bridge for phpVMS is a free, open-source module (MIT) by AirCrewCentral, for phpVMS 7 (tested on 7.0.13) and PHP 8.1 or newer. Questions about the module go to its <a href=\"https://github.com/stupnikov4-oss/phpvms-interlinebridge/issues\" target=\"_blank\" rel=\"noopener\">GitHub issues</a>." },
   own: { name: "Own site", have: ["Manual", "Webhook", "API"], steps: [
     "Do the four steps under “Every airline starts here” below.",
     "On Connection, create your <b>API key</b> and keep it on your server.",
@@ -72,8 +79,8 @@ const P = {
     "If your system can post Discord webhooks on a landing, try your Bridge webhook address there (see the Nexus steps for how it works)."],
     note: "Tell Interline staff which system you use. We'll test it with you and add its own steps here." },
 };
-const UNTESTED = ["phpVMS", "vAMSYS", "newsky", "VA Base", "FsHub"];
-const keys = ["nexus", ...UNTESTED.map((n) => "x-" + n), "own", "other"];
+const UNTESTED = ["vAMSYS", "newsky", "VA Base", "FsHub"];
+const keys = ["nexus", "phpvms", ...UNTESTED.map((n) => "x-" + n), "own", "other"];
 let pick = "nexus";
 function draw() {
   document.getElementById("tabs").innerHTML = keys.map((k) => `<button type="button" data-k="${k}" aria-pressed="${k === pick}">${k.startsWith("x-") ? k.slice(2) : P[k].name}</button>`).join("");
