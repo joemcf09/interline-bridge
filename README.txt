@@ -132,3 +132,9 @@ TESTS
 
 UPDATING LATER
    Change files, then: npx wrangler deploy
+
+Aircraft-aware cargo (IB-04A)
+  The opt-in enhanced API, its separate migration and staff controls are described in
+  docs/enhanced-cargo.md and docs/enhanced-cargo-api.md. Enhanced intake defaults off.
+  Local regression with Node 22+: node tests/bridge.mjs; node tests/legacy-parity.mjs;
+  node --test tests/cargo.mjs. Hosted D1 acceptance is required before activation.

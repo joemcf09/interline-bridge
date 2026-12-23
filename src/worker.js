@@ -86,12 +86,12 @@ async function readJson(request) {
   try { const d = await request.json(); return d && typeof d === "object" ? d : null; } catch { return null; }
 }
 
-async function member(request, env) {
+async function member(request, env, recordActivity = true) {
   const h = request.headers.get("authorization") || "";
   const key = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!key) return null;
   const m = await env.DB.prepare("SELECT code, name, site, last_api_at FROM members WHERE key_hash = ? AND active = 1").bind(await sha256hex(key)).first();
-  if (m && (!m.last_api_at || m.last_api_at < new Date(Date.now() - 600e3).toISOString())) {
+  if (recordActivity && m && (!m.last_api_at || m.last_api_at < new Date(Date.now() - 600e3).toISOString())) {
     try { await env.DB.prepare("UPDATE members SET last_api_at = ? WHERE code = ?").bind(now(), m.code).run(); } catch { /* older database */ }
   }
   if (m) delete m.last_api_at;
@@ -1030,6 +1030,20 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    if (path === "/staff/cargo" || path === "/api/v1/cargo" || path.startsWith("/api/v1/cargo/")) {
+      try {
+        const { cargoFetch } = await import("./cargo/routes.mjs");
+        return await cargoFetch(request, env, url, path, {
+          member: () => member(request, env, false),
+          staff: async () => isAdmin(request, env) || (browserCall(request) && !!await session(request, env, "staff")),
+          staffSession: () => session(request, env, "staff"),
+          activeMember: (code) => env.DB.prepare("SELECT code FROM members WHERE code = ? AND active = 1").bind(code).first(),
+        });
+      } catch {
+        console.error("Enhanced cargo request failed");
+        return json({ error: { code: "CARGO_SERVICE_UNAVAILABLE" } }, 503);
+      }
+    }
     if (!path.startsWith("/api/")) {
       if (!env.ASSETS) return new Response("Not found", { status: 404 });
       // the web app: sign-in, invite links, the airline's pages and staff pages are all /app.html
